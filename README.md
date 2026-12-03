@@ -80,7 +80,7 @@ cp .env.example .env.local   # fill in NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUP
 npm run dev
 ```
 
-The frontend defaults to `http://localhost:8000` for the API and expects the backend's CORS `ALLOWED_ORIGIN` to match wherever it's actually served from (`http://localhost:3000` by default) — both are environment-driven for anything beyond local dev.
+The frontend defaults to `http://localhost:8000` for the API and expects the backend's CORS `ALLOWED_ORIGINS` (comma-separated) to include wherever it's actually served from (`http://localhost:3000` by default) — both are environment-driven for anything beyond local dev.
 
 ## Project structure
 

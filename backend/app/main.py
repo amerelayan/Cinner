@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
 
 from app.auth import get_current_user, get_optional_user
+from app.db import create_db_pool
 from app.featured import get_featured_pool, pick_random_featured
 from app.movie_lists import get_popular_movies, get_top_rated_movies, get_trending_movies
 from app.omdb import fetch_ratings as fetch_omdb_ratings
@@ -36,7 +37,6 @@ VALID_AGE_PREFERENCES = [
 VALID_MOODS = ["happy", "sad", "stressed", "excited", "neutral"]
 VALID_TIME_AVAILABLE = ["short", "long", "doesnt_matter"]
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
 TMDB_ACCESS_TOKEN = os.environ.get("TMDB_ACCESS_TOKEN")
 
 
@@ -45,26 +45,47 @@ async def lifespan(app: FastAPI):
     # A pooled connection is reused instantly; opening a fresh TCP+TLS connection to the
     # remote Supabase Postgres on every single request (as this app used to do) added
     # multiple seconds of latency to endpoints like live search that run on every keystroke.
-    app.state.pool = await asyncpg.create_pool(dsn=DATABASE_URL, min_size=1, max_size=10)
+    app.state.pool = await create_db_pool(min_size=1, max_size=10)
     yield
     await app.state.pool.close()
 
 
 app = FastAPI(title="Cinner API", lifespan=lifespan)
 
-ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "http://localhost:3000")
+
+def _parse_origins(raw: str) -> list[str]:
+    # Browsers send the Origin header without a trailing slash, so strip any that were
+    # pasted in by accident ("https://x.vercel.app/" would otherwise never match).
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
+# Comma-separated list, e.g. "https://cinner.vercel.app,http://localhost:3000".
+# ALLOWED_ORIGIN (singular) is still read for backward compatibility.
+ALLOWED_ORIGINS = _parse_origins(
+    os.environ.get("ALLOWED_ORIGINS") or os.environ.get("ALLOWED_ORIGIN") or "http://localhost:3000"
+)
+# Optional regex, e.g. r"https://cinner-[a-z0-9-]+\.vercel\.app" to also allow Vercel preview deploys.
+ALLOWED_ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX") or None
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[ALLOWED_ORIGIN],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-@app.get("/health")
-def health_check():
-    return {"status": "ok"}
+@app.api_route("/health", methods=["GET", "HEAD"])
+async def health_check():
+    # Runs a real (tiny) query so that pinging this endpoint keeps both the Render
+    # service and the Supabase database active, and reports a DB outage as unhealthy.
+    try:
+        async with app.state.pool.acquire(timeout=5) as conn:
+            await conn.fetchval("SELECT 1", timeout=5)
+    except Exception:
+        raise HTTPException(status_code=503, detail="database unavailable")
+    return {"status": "ok", "database": "ok"}
 
 
 @app.get("/db-health")

@@ -25,7 +25,6 @@ correct on the data available, not a final verdict on accuracy.
 """
 
 import asyncio
-import os
 import random
 
 import numpy as np
@@ -33,8 +32,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import asyncpg
 from sklearn.metrics import roc_auc_score
+
+from app.db import create_db_pool
 
 from app.recommendations.score import (
     _quality_anchor,
@@ -221,7 +221,7 @@ def _hit_rate_and_mrr(ranks: list[int], k: int) -> tuple[float, float]:
 
 
 async def run() -> None:
-    pool = await asyncpg.create_pool(dsn=os.environ["DATABASE_URL"], min_size=1, max_size=5)
+    pool = await create_db_pool(min_size=1, max_size=5)
     async with pool.acquire() as conn:
         user_ids = [r["id"] for r in await conn.fetch("SELECT id FROM public.profiles")]
 
