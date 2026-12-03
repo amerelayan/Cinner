@@ -60,10 +60,7 @@ def _parse_origins(raw: str) -> list[str]:
 
 
 # Comma-separated list, e.g. "https://cinner.vercel.app,http://localhost:3000".
-# ALLOWED_ORIGIN (singular) is still read for backward compatibility.
-ALLOWED_ORIGINS = _parse_origins(
-    os.environ.get("ALLOWED_ORIGINS") or os.environ.get("ALLOWED_ORIGIN") or "http://localhost:3000"
-)
+ALLOWED_ORIGINS = _parse_origins(os.environ.get("ALLOWED_ORIGINS") or "http://localhost:3000")
 # Optional regex, e.g. r"https://cinner-[a-z0-9-]+\.vercel\.app" to also allow Vercel preview deploys.
 ALLOWED_ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX") or None
 
