@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
@@ -8,6 +7,7 @@ import RatingBadge from "@/components/RatingBadge";
 import TrackButton from "@/components/TrackButton";
 import StarRating from "@/components/StarRating";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { useAuthPrompt } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
 type MovieDetail = {
@@ -46,6 +46,7 @@ export default function MovieDetailPage() {
   const [movie, setMovie] = useState<MovieDetail | null>(null);
   const [error, setError] = useState("");
   const [token, setToken] = useState<string | null>(null);
+  const promptAuth = useAuthPrompt();
   const [message, setMessage] = useState("");
   const [matchResult, setMatchResult] = useState<MatchResult | null>(null);
   const [matchLoading, setMatchLoading] = useState(false);
@@ -72,7 +73,11 @@ export default function MovieDetailPage() {
   }, [tmdbId]);
 
   async function handleRate(rating: number) {
-    if (!token || !movie) return;
+    if (!movie) return;
+    if (!token) {
+      promptAuth("rate");
+      return;
+    }
     setMessage("");
     const previous = movie.your_rating;
     setMovie({ ...movie, your_rating: rating });
@@ -108,7 +113,11 @@ export default function MovieDetailPage() {
   }
 
   async function toggleWatched() {
-    if (!token || !movie) return;
+    if (!movie) return;
+    if (!token) {
+      promptAuth("watched");
+      return;
+    }
     setMessage("");
     const wasWatched = movie.watched;
     setMovie({ ...movie, watched: !wasWatched });
@@ -129,7 +138,11 @@ export default function MovieDetailPage() {
   }
 
   async function toggleWatchlist() {
-    if (!token || !movie) return;
+    if (!movie) return;
+    if (!token) {
+      promptAuth("watchlist");
+      return;
+    }
     setMessage("");
     const wasInWatchlist = movie.in_watchlist;
     setMovie({ ...movie, in_watchlist: !wasInWatchlist });
@@ -150,7 +163,10 @@ export default function MovieDetailPage() {
   }
 
   async function handleCalculateMatch() {
-    if (!token) return;
+    if (!token) {
+      promptAuth("match");
+      return;
+    }
     setMatchLoading(true);
     setMatchError("");
     const res = await fetch(`${API_BASE_URL}/movies/${tmdbId}/match`, {
@@ -242,80 +258,71 @@ export default function MovieDetailPage() {
           </div>
 
           <div className="mt-8 border-t border-border pt-6">
-            {token ? (
-              <>
-                <div className="flex flex-wrap items-center gap-5">
-                  <StarRating value={movie.your_rating} onRate={handleRate} onClear={handleClearRating} />
+            <>
+              <div className="flex flex-wrap items-center gap-5">
+                <StarRating value={movie.your_rating} onRate={handleRate} onClear={handleClearRating} />
 
-                  <TrackButton
-                    icon="eye"
-                    active={movie.watched}
-                    inactiveLabel="Watch"
-                    activeLabel="Watched"
-                    onClick={toggleWatched}
-                  />
+                <TrackButton
+                  icon="eye"
+                  active={movie.watched}
+                  inactiveLabel="Watch"
+                  activeLabel="Watched"
+                  onClick={toggleWatched}
+                />
 
-                  <TrackButton
-                    icon="bookmark"
-                    active={movie.in_watchlist}
-                    inactiveLabel="Watchlist"
-                    activeLabel="In Watchlist"
-                    onClick={toggleWatchlist}
-                  />
+                <TrackButton
+                  icon="bookmark"
+                  active={movie.in_watchlist}
+                  inactiveLabel="Watchlist"
+                  activeLabel="In Watchlist"
+                  onClick={toggleWatchlist}
+                />
 
-                  {message && <p className="w-full text-sm text-accent">{message}</p>}
-                </div>
+                {message && <p className="w-full text-sm text-accent">{message}</p>}
+              </div>
 
-                <div className="mt-6 border-t border-border pt-6">
-                  {!matchResult ? (
-                    <div className="flex flex-col items-start gap-2">
-                      <button
-                        onClick={handleCalculateMatch}
-                        disabled={matchLoading}
-                        className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 font-display text-sm tracking-wide text-white shadow-md transition-all hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
-                      >
-                        {matchLoading ? "Calculating..." : "Calculate Match"}
-                      </button>
-                      <p className="text-xs text-muted">
-                        Calculates your Match % and Predicted Rating for this movie, based on your taste.
+              <div className="mt-6 border-t border-border pt-6">
+                {!matchResult ? (
+                  <div className="flex flex-col items-start gap-2">
+                    <button
+                      onClick={handleCalculateMatch}
+                      disabled={matchLoading}
+                      className="flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 font-display text-sm tracking-wide text-white shadow-md transition-all hover:-translate-y-0.5 hover:bg-accent-hover hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0"
+                    >
+                      {matchLoading ? "Calculating..." : "Calculate Match"}
+                    </button>
+                    <p className="text-xs text-muted">
+                      Calculates your Match % and Predicted Rating for this movie, based on your taste.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-stretch gap-4">
+                    <div className="rounded-lg border border-border bg-surface px-5 py-4">
+                      <p className="text-xs uppercase tracking-wide text-muted">Match</p>
+                      <p className="font-display text-4xl text-accent">{matchResult.match_pct}%</p>
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface px-5 py-4">
+                      <p className="text-xs uppercase tracking-wide text-muted">Predicted Rating</p>
+                      <p className="font-display text-4xl text-foreground">
+                        {matchResult.predicted_rating}
+                        <span className="text-lg text-muted">/10</span>
                       </p>
                     </div>
-                  ) : (
-                    <div className="flex flex-wrap items-stretch gap-4">
-                      <div className="rounded-lg border border-border bg-surface px-5 py-4">
-                        <p className="text-xs uppercase tracking-wide text-muted">Match</p>
-                        <p className="font-display text-4xl text-accent">{matchResult.match_pct}%</p>
-                      </div>
-                      <div className="rounded-lg border border-border bg-surface px-5 py-4">
-                        <p className="text-xs uppercase tracking-wide text-muted">Predicted Rating</p>
-                        <p className="font-display text-4xl text-foreground">
-                          {matchResult.predicted_rating}
-                          <span className="text-lg text-muted">/10</span>
-                        </p>
-                      </div>
-                      {matchResult.reasons.length > 0 && (
-                        <ul className="min-w-[220px] flex-1 space-y-1.5 text-sm text-muted">
-                          {matchResult.reasons.map((reason) => (
-                            <li key={reason} className="flex gap-2">
-                              <span className="text-accent">✓</span>
-                              {reason}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                  {matchError && <p className="mt-2 text-sm text-accent">{matchError}</p>}
-                </div>
-              </>
-            ) : (
-              <p className="text-sm text-muted">
-                <Link href="/login" className="text-accent hover:underline">
-                  Log in
-                </Link>{" "}
-                to rate, track, or add this movie to your watchlist.
-              </p>
-            )}
+                    {matchResult.reasons.length > 0 && (
+                      <ul className="min-w-[220px] flex-1 space-y-1.5 text-sm text-muted">
+                        {matchResult.reasons.map((reason) => (
+                          <li key={reason} className="flex gap-2">
+                            <span className="text-accent">✓</span>
+                            {reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {matchError && <p className="mt-2 text-sm text-accent">{matchError}</p>}
+              </div>
+            </>
           </div>
         </div>
       </div>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import PosterWall from "@/components/PosterWall";
 import FilmReelIcon from "@/components/FilmReelIcon";
+import { useAuthPrompt } from "@/components/AuthPrompt";
 import { getAccessToken } from "@/lib/supabaseClient";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -31,6 +32,7 @@ export default function Home() {
   const router = useRouter();
   const [movies, setMovies] = useState<FeaturedMovie[]>([]);
   const [token, setToken] = useState<string | null>(null);
+  const promptAuth = useAuthPrompt();
   const [query, setQuery] = useState("");
   const [liveResults, setLiveResults] = useState<SearchResult[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -66,7 +68,10 @@ export default function Home() {
   }
 
   async function toggleWatched(movie: FeaturedMovie) {
-    if (!token) return;
+    if (!token) {
+      promptAuth("watched");
+      return;
+    }
     const wasWatched = movie.watched;
     patchMovie(movie.tmdb_id, { watched: !wasWatched });
     const res = wasWatched
@@ -83,7 +88,10 @@ export default function Home() {
   }
 
   async function toggleWatchlist(movie: FeaturedMovie) {
-    if (!token) return;
+    if (!token) {
+      promptAuth("watchlist");
+      return;
+    }
     const wasInWatchlist = movie.in_watchlist;
     patchMovie(movie.tmdb_id, { in_watchlist: !wasInWatchlist });
     const res = wasInWatchlist
@@ -128,7 +136,7 @@ export default function Home() {
       {movies.length > 0 && (
         <PosterWall
           movies={movies}
-          showTracking={!!token}
+          showTracking
           onToggleWatched={toggleWatched}
           onToggleWatchlist={toggleWatchlist}
         />

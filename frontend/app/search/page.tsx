@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
 import TrackButton from "@/components/TrackButton";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { useAuthPrompt } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
 type Movie = {
@@ -170,6 +171,7 @@ function SearchPageInner() {
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const [token, setToken] = useState<string | null>(null);
+  const promptAuth = useAuthPrompt();
   const [trending, setTrending] = useState<Movie[]>([]);
   const [topRated, setTopRated] = useState<Movie[]>([]);
   const [popular, setPopular] = useState<Movie[]>([]);
@@ -225,7 +227,10 @@ function SearchPageInner() {
   }
 
   async function toggleWatched(movie: Movie) {
-    if (!token) return;
+    if (!token) {
+      promptAuth("watched");
+      return;
+    }
     const wasWatched = movie.watched;
     patchMovie(movie.tmdb_id, { watched: !wasWatched });
     const res = wasWatched
@@ -242,7 +247,10 @@ function SearchPageInner() {
   }
 
   async function toggleWatchlist(movie: Movie) {
-    if (!token) return;
+    if (!token) {
+      promptAuth("watchlist");
+      return;
+    }
     const wasInWatchlist = movie.in_watchlist;
     patchMovie(movie.tmdb_id, { in_watchlist: !wasInWatchlist });
     const res = wasInWatchlist
@@ -288,7 +296,7 @@ function SearchPageInner() {
                 <MovieCard
                   key={movie.tmdb_id}
                   movie={movie}
-                  showTracking={!!token}
+                  showTracking
                   onToggleWatched={toggleWatched}
                   onToggleWatchlist={toggleWatchlist}
                 />
@@ -301,7 +309,7 @@ function SearchPageInner() {
               title="Trending Today"
               movies={trending}
               loading={loadingLists}
-              showTracking={!!token}
+              showTracking
               onToggleWatched={toggleWatched}
               onToggleWatchlist={toggleWatchlist}
             />
@@ -309,7 +317,7 @@ function SearchPageInner() {
               title="Highest Rated"
               movies={topRated}
               loading={loadingLists}
-              showTracking={!!token}
+              showTracking
               onToggleWatched={toggleWatched}
               onToggleWatchlist={toggleWatchlist}
             />
@@ -317,7 +325,7 @@ function SearchPageInner() {
               title="Most Popular"
               movies={popular}
               loading={loadingLists}
-              showTracking={!!token}
+              showTracking
               onToggleWatched={toggleWatched}
               onToggleWatchlist={toggleWatchlist}
             />

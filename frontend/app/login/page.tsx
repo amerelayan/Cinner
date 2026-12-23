@@ -39,7 +39,15 @@ export default function LoginPage() {
       profData.preferred_movie_age !== null &&
       profData.prefers_imdb_top_250 !== null;
 
-    router.push(onboardingComplete ? "/profile" : "/onboarding");
+    if (!onboardingComplete) {
+      router.push("/onboarding");
+      return;
+    }
+    // Return to the page that asked them to log in (set by the sign-up prompt).
+    // Only same-site paths are accepted, so the param can't redirect off Cinner.
+    const next = new URLSearchParams(window.location.search).get("next");
+    const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+    router.push(safeNext && safeNext !== "/login" && safeNext !== "/signup" ? safeNext : "/profile");
   }
 
   return (

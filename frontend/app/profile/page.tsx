@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { AuthPromptCard } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
 type Favorite = { tmdb_id: number; title: string; poster_path: string | null };
@@ -22,6 +23,7 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [favorites, setFavorites] = useState<Favorite[] | null>(null);
   const [error, setError] = useState("");
+  const [needsAuth, setNeedsAuth] = useState(false);
   const [token, setToken] = useState<string | null>(null);
 
   const [editing, setEditing] = useState(false);
@@ -33,7 +35,7 @@ export default function ProfilePage() {
   async function load() {
     const currentToken = await getAccessToken();
     if (!currentToken) {
-      setError("Please log in to view your profile.");
+      setNeedsAuth(true);
       return;
     }
     setToken(currentToken);
@@ -83,6 +85,14 @@ export default function ProfilePage() {
     setSaving(false);
     setEditing(false);
     await load();
+  }
+
+  if (needsAuth) {
+    return (
+      <main className="flex flex-1 items-center justify-center px-4 py-16">
+        <AuthPromptCard feature="profile" />
+      </main>
+    );
   }
 
   if (error) {

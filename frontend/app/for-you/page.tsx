@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
 import TrackButton from "@/components/TrackButton";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { AuthPromptCard } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
 type Movie = {
@@ -254,13 +255,8 @@ export default function ForYouPage() {
 
   if (!token && !loading) {
     return (
-      <main className="flex flex-1 items-center justify-center px-4">
-        <p className="text-sm text-muted">
-          <Link href="/login" className="text-accent hover:underline">
-            Log in
-          </Link>{" "}
-          to see recommendations picked for you.
-        </p>
+      <main className="flex flex-1 items-center justify-center px-4 py-16">
+        <AuthPromptCard feature="for-you" />
       </main>
     );
   }

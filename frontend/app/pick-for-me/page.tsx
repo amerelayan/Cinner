@@ -6,6 +6,7 @@ import { getAccessToken } from "@/lib/supabaseClient";
 import RatingBadge from "@/components/RatingBadge";
 import TrackButton from "@/components/TrackButton";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import { useAuthPrompt } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
 type Movie = {
@@ -68,6 +69,7 @@ type View = "quiz" | "loading" | "reveal" | "empty";
 
 export default function PickForMePage() {
   const [token, setToken] = useState<string | null>(null);
+  const promptAuth = useAuthPrompt();
   const [allGenres, setAllGenres] = useState<string[]>([]);
 
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
@@ -189,7 +191,11 @@ export default function PickForMePage() {
   }, [index, movies]);
 
   async function toggleWatched() {
-    if (!token || !current) return;
+    if (!current) return;
+    if (!token) {
+      promptAuth("watched");
+      return;
+    }
     const was = tracked.watched;
     setTracked((t) => ({ ...t, watched: !was }));
     const res = was
@@ -206,7 +212,11 @@ export default function PickForMePage() {
   }
 
   async function toggleWatchlist() {
-    if (!token || !current) return;
+    if (!current) return;
+    if (!token) {
+      promptAuth("watchlist");
+      return;
+    }
     const was = tracked.in_watchlist;
     setTracked((t) => ({ ...t, in_watchlist: !was }));
     const res = was
@@ -428,26 +438,24 @@ export default function PickForMePage() {
                   </p>
                 )}
 
-                {token && (
-                  <div className="mt-5 flex gap-2.5">
-                    <TrackButton
-                      icon="eye"
-                      size="sm"
-                      active={tracked.watched}
-                      inactiveLabel="Watch"
-                      activeLabel="Watched"
-                      onClick={toggleWatched}
-                    />
-                    <TrackButton
-                      icon="bookmark"
-                      size="sm"
-                      active={tracked.in_watchlist}
-                      inactiveLabel="Watchlist"
-                      activeLabel="In Watchlist"
-                      onClick={toggleWatchlist}
-                    />
-                  </div>
-                )}
+                <div className="mt-5 flex gap-2.5">
+                  <TrackButton
+                    icon="eye"
+                    size="sm"
+                    active={tracked.watched}
+                    inactiveLabel="Watch"
+                    activeLabel="Watched"
+                    onClick={toggleWatched}
+                  />
+                  <TrackButton
+                    icon="bookmark"
+                    size="sm"
+                    active={tracked.in_watchlist}
+                    inactiveLabel="Watchlist"
+                    activeLabel="In Watchlist"
+                    onClick={toggleWatchlist}
+                  />
+                </div>
               </div>
             </div>
           </div>

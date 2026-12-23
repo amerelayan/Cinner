@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono, Archivo_Black } from "next/font/google";
 import "./globals.css";
 import NavBar from "@/components/NavBar";
+import { AuthPromptProvider } from "@/components/AuthPrompt";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -38,8 +39,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <link rel="dns-prefetch" href="https://image.tmdb.org" />
       </head>
       <body className="min-h-full flex flex-col">
-        <NavBar />
-        <div className="flex flex-1 flex-col">{children}</div>
+        <AuthPromptProvider>
+          <NavBar />
+          <div className="flex flex-1 flex-col">{children}</div>
+        </AuthPromptProvider>
       </body>
     </html>
   );

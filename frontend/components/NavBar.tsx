@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import FilmReelIcon from "@/components/FilmReelIcon";
+import { useAuthPrompt, type AuthFeature } from "@/components/AuthPrompt";
 
 const BUTTON_FONT = "font-display tracking-[0.1em]";
 const NAV_LINK =
@@ -12,6 +13,19 @@ const NAV_LINK =
 export default function NavBar() {
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const promptAuth = useAuthPrompt();
+
+  // Logged-out visitors still see members-only links; clicking one explains
+  // what signing up unlocks instead of navigating to an empty page.
+  function gate(feature: AuthFeature) {
+    return (e: React.MouseEvent) => {
+      setMenuOpen(false);
+      if (loggedIn === false) {
+        e.preventDefault();
+        promptAuth(feature);
+      }
+    };
+  }
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setLoggedIn(!!data.session));
@@ -41,16 +55,12 @@ export default function NavBar() {
           <Link href="/pick-for-me" className={NAV_LINK}>
             PICK FOR ME
           </Link>
-          {loggedIn && (
-            <>
-              <Link href="/for-you" className={NAV_LINK}>
-                FOR YOU
-              </Link>
-              <Link href="/profile" className={NAV_LINK}>
-                PROFILE
-              </Link>
-            </>
-          )}
+          <Link href="/for-you" className={NAV_LINK} onClick={gate("for-you")}>
+            FOR YOU
+          </Link>
+          <Link href="/profile" className={NAV_LINK} onClick={gate("profile")}>
+            PROFILE
+          </Link>
         </nav>
 
         <div className="flex items-center gap-3">
@@ -108,9 +118,12 @@ export default function NavBar() {
           <Link href="/pick-for-me" className="py-2" onClick={() => setMenuOpen(false)}>
             PICK FOR ME
           </Link>
-          {loggedIn && (
-            <Link href="/for-you" className="py-2" onClick={() => setMenuOpen(false)}>
-              FOR YOU
+          <Link href="/for-you" className="py-2" onClick={gate("for-you")}>
+            FOR YOU
+          </Link>
+          {loggedIn === false && (
+            <Link href="/profile" className="py-2" onClick={gate("profile")}>
+              PROFILE
             </Link>
           )}
         </nav>
