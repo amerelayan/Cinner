@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Archivo_Black } from "next/font/google";
 import "./globals.css";
 import NavBar from "@/components/NavBar";
 import { AuthPromptProvider } from "@/components/AuthPrompt";
+import LoadingScreen from "@/components/LoadingScreen";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -41,7 +42,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <AuthPromptProvider>
           <NavBar />
-          <div className="flex flex-1 flex-col">{children}</div>
+          <div className="flex flex-1 flex-col">
+            <LoadingScreen>{children}</LoadingScreen>
+          </div>
         </AuthPromptProvider>
       </body>
     </html>

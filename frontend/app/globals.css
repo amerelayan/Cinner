@@ -107,3 +107,63 @@ a {
     animation: none !important;
   }
 }
+
+/* First-visit loading screen (components/LoadingScreen.tsx) */
+@keyframes cinner-loader-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cinner-loader-in {
+  animation: cinner-loader-in 400ms ease-out;
+}
+
+@keyframes cinner-loader-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.cinner-loader-bar {
+  animation: cinner-loader-bar 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+@keyframes cinner-loader-glow {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.cinner-loader-glow {
+  animation: cinner-loader-glow 3.2s ease-in-out infinite;
+}
+
+@keyframes cinner-loader-strip {
+  to {
+    background-position: 48px 0;
+  }
+}
+
+.cinner-loader-strip {
+  animation: cinner-loader-strip 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cinner-loader-in,
+  .cinner-loader-bar,
+  .cinner-loader-glow,
+  .cinner-loader-strip {
+    animation: none !important;
+  }
+}
