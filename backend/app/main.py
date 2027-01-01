@@ -8,7 +8,7 @@ load_dotenv()
 
 import asyncpg
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
 
@@ -30,6 +30,7 @@ from app.tmdb import (
     fetch_movie_details,
     search_movies,
 )
+from app.watch_providers import fetch_watch_providers
 
 VALID_AGE_PREFERENCES = [
     "new", "last_5_years", "last_10_years", "last_20_years", "25_plus_years", "no_preference",
@@ -252,6 +253,17 @@ async def get_movie(tmdb_id: int, user: dict | None = Depends(get_optional_user)
             await _log_event(conn, user["sub"], "movie_opened", movie_id=tmdb_id)
 
         return movie
+
+
+@app.get("/movies/{tmdb_id}/watch-providers")
+async def movie_watch_providers(tmdb_id: int, country: str = Query(pattern="^[A-Za-z]{2}$")):
+    # Separate from get_movie so a slow or failed lookup can never hold up the movie page.
+    try:
+        return await fetch_watch_providers(tmdb_id, country.upper())
+    except MovieNotFoundError:
+        raise HTTPException(status_code=404, detail="Movie not found")
+    except (httpx.HTTPStatusError, httpx.RequestError, ValueError):
+        raise HTTPException(status_code=502, detail="TMDB is currently unavailable")
 
 
 @app.get("/movies/{tmdb_id}/match")

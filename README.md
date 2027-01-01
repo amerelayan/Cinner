@@ -15,6 +15,7 @@ Next.js (React, App Router)  →  FastAPI (Python)  →  Supabase Postgres
 - **Database** — Supabase-hosted Postgres. Tables of note: `profiles`, `movies` (a local cache of TMDB/OMDb data), `ratings`, `favorites`, `watched`, `watchlist`, `match_calculations`, `events`. The interaction tables (`ratings`, `favorites`, `watched`, `watchlist`) all use a composite primary key on `(user_id, movie_id)`, which keeps the recommendation engine's per-user lookups index-backed without any extra indexes.
 - **Auth** — Supabase Auth issues JWTs; the frontend attaches them as `Authorization: Bearer <token>`. The backend verifies them itself, statelessly, against Supabase's published JWKS (`app/auth.py`, via `PyJWT`) — no session state or shared secret, no round trip to Supabase per request.
 - **Movie data** — TMDB is the catalog (search, metadata, discovery). Ratings shown to users prefer real IMDb/Rotten Tomatoes numbers from OMDb when available, falling back to TMDB's own rating.
+- **Where to watch** — `GET /movies/{id}/watch-providers?country=IL` returns JustWatch's streaming/rent/buy availability via TMDB, cached in memory for an hour and never stored. TMDB's terms require crediting JustWatch wherever it's shown. The default country comes from Vercel's IP country header (`frontend/app/api/country`), falling back to the browser's language.
 
 ## The recommendation engine
 

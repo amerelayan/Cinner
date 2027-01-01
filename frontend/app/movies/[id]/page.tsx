@@ -7,6 +7,7 @@ import RatingBadge from "@/components/RatingBadge";
 import TrackButton from "@/components/TrackButton";
 import StarRating from "@/components/StarRating";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import WhereToWatch from "@/components/WhereToWatch";
 import { useAuthPrompt } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -256,6 +257,8 @@ export default function MovieDetailPage() {
               </span>
             </p>
           </div>
+
+          <WhereToWatch tmdbId={tmdbId} />
 
           <div className="mt-8 border-t border-border pt-6">
             <>
