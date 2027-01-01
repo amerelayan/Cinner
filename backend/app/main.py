@@ -14,6 +14,7 @@ from pydantic import BaseModel, field_validator
 
 from app.auth import get_current_user, get_optional_user
 from app.db import create_db_pool
+from app.feedback import router as feedback_router
 from app.featured import get_featured_pool, pick_random_featured
 from app.movie_lists import get_popular_movies, get_top_rated_movies, get_trending_movies
 from app.omdb import fetch_ratings as fetch_omdb_ratings
@@ -71,6 +72,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.include_router(feedback_router)
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])

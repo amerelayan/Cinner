@@ -219,10 +219,6 @@ export default function Home() {
           Not sure what to watch? Pick for me
         </Link>
       </div>
-
-      <footer className="pointer-events-none relative z-20 w-full border-t border-border bg-background px-4 py-6 text-center text-xs tracking-wide text-muted">
-        <p>© {new Date().getFullYear()} CINNER</p>
-      </footer>
     </main>
   );
 }

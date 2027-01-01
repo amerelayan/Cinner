@@ -4,6 +4,7 @@ import "./globals.css";
 import NavBar from "@/components/NavBar";
 import { AuthPromptProvider } from "@/components/AuthPrompt";
 import LoadingScreen from "@/components/LoadingScreen";
+import SiteFooter from "@/components/SiteFooter";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,9 +22,17 @@ const archivoBlack = Archivo_Black({
   weight: "400",
 });
 
+const TITLE = "Cinner: movie picks that learn your taste";
+const DESCRIPTION =
+  "Rate the movies you've seen, keep a watchlist, and get recommendations built around your own taste.";
+
 export const metadata: Metadata = {
-  title: "Cinner",
-  description: "Watch. Rate. Remember.",
+  // Link previews need absolute URLs; the image itself is app/opengraph-image.png.
+  metadataBase: new URL("https://cinner.vercel.app"),
+  title: { default: TITLE, template: "%s · Cinner" },
+  description: DESCRIPTION,
+  openGraph: { type: "website", siteName: "Cinner", title: TITLE, description: DESCRIPTION },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -45,6 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <div className="flex flex-1 flex-col">
             <LoadingScreen>{children}</LoadingScreen>
           </div>
+          <SiteFooter />
         </AuthPromptProvider>
       </body>
     </html>

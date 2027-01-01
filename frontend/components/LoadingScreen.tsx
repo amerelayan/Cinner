@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePathname } from "next/navigation";
 import FilmReelIcon from "@/components/FilmReelIcon";
 import { API_BASE_URL } from "@/lib/api";
 
@@ -17,6 +18,9 @@ const SHOW_DELAY_MS = 800; // if /health answers before this, never show the ove
 const NO_IMAGES_GRACE_MS = 2500; // pages without posters (login, forms)
 const MAX_PAGE_WAIT_MS = 10_000;
 const FADE_MS = 700;
+
+// Pages that never call the backend, so they show without waiting for it.
+const STATIC_PAGES = ["/privacy"];
 
 type Phase = "waking" | "slow" | "page" | "done";
 
@@ -50,6 +54,7 @@ export default function LoadingScreen({ children }: { children: React.ReactNode 
   // Already woke the server earlier this session? Then skip the loader entirely.
   // (The server snapshot is false, so hydration always matches the server HTML.)
   const knownAwake = useSyncExternalStore(noSubscribe, serverKnownAwake, () => false);
+  const isStaticPage = STATIC_PAGES.includes(usePathname());
   const [phase, setPhase] = useState<Phase>("waking");
   const [visible, setVisible] = useState(false);
   const [fading, setFading] = useState(false);
@@ -157,8 +162,8 @@ export default function LoadingScreen({ children }: { children: React.ReactNode 
     setAttempt((a) => a + 1);
   }
 
-  const showPage = knownAwake || phase === "page" || phase === "done";
-  const showOverlay = !knownAwake && phase !== "done" && visible;
+  const showPage = isStaticPage || knownAwake || phase === "page" || phase === "done";
+  const showOverlay = !isStaticPage && !knownAwake && phase !== "done" && visible;
   const slow = phase === "slow";
 
   return (
