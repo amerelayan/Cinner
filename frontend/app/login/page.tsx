@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { API_BASE_URL } from "@/lib/api";
+import { nextFromUrl, postLoginPath } from "@/lib/auth";
+import GoogleButton from "@/components/GoogleButton";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -11,54 +13,39 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
 
+  const [busy, setBusy] = useState(false);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setMessage("");
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      setMessage(`Login failed: ${error.message}`);
-      return;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        setMessage(`Login failed: ${error.message}`);
+      } else {
+        // Return to the page that asked them to log in (set by the sign-up prompt).
+        router.push(await postLoginPath(data.session.access_token, nextFromUrl()));
+        return;
+      }
+    } catch {
+      setMessage("Couldn't reach the server. Please try again.");
     }
-
-    const accessToken = data.session?.access_token;
-    const [favRes, profRes] = await Promise.all([
-      fetch(`${API_BASE_URL}/favorites`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
-      fetch(`${API_BASE_URL}/profile`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
-    ]);
-    const favData = await favRes.json();
-    const profData = await profRes.json();
-
-    const onboardingComplete =
-      favData.favorites.length === 5 &&
-      profData.preferred_genres !== null &&
-      profData.preferred_movie_age !== null &&
-      profData.prefers_imdb_top_250 !== null;
-
-    if (!onboardingComplete) {
-      router.push("/onboarding");
-      return;
-    }
-    // Return to the page that asked them to log in (set by the sign-up prompt).
-    // Only same-site paths are accepted, so the param can't redirect off Cinner.
-    const next = new URLSearchParams(window.location.search).get("next");
-    const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
-    router.push(safeNext && safeNext !== "/login" && safeNext !== "/signup" ? safeNext : "/profile");
+    setBusy(false);
   }
 
   return (
     <main className="flex flex-1 items-center justify-center px-4 py-16">
       <div className="w-full max-w-sm rounded border border-border bg-surface p-8">
         <h1 className="font-display text-2xl text-foreground">Log in</h1>
+        <GoogleButton />
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label className="mb-1 block text-xs uppercase tracking-wide text-muted">Email</label>
+            <label htmlFor="email" className="mb-1 block text-xs uppercase tracking-wide text-muted">Email</label>
             <input
+              id="email"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -66,11 +53,13 @@ export default function LoginPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs uppercase tracking-wide text-muted">
+            <label htmlFor="password" className="mb-1 block text-xs uppercase tracking-wide text-muted">
               Password
             </label>
             <input
+              id="password"
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -79,12 +68,19 @@ export default function LoginPage() {
           </div>
           <button
             type="submit"
-            className="w-full rounded bg-accent py-2.5 font-display tracking-[0.05em] text-white transition-colors hover:bg-accent-hover"
+            disabled={busy}
+            className="w-full rounded bg-accent py-2.5 font-display tracking-[0.05em] text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
           >
-            Log in
+            {busy ? "Logging in..." : "Log in"}
           </button>
         </form>
-        {message && <p className="mt-4 text-sm text-accent">{message}</p>}
+        {message && <p role="alert" className="mt-4 text-sm text-accent-hover">{message}</p>}
+        <p className="mt-6 text-center text-sm text-muted">
+          New to Cinner?{" "}
+          <Link href="/signup" className="text-foreground underline underline-offset-4 hover:text-accent-hover">
+            Sign up
+          </Link>
+        </p>
       </div>
     </main>
   );

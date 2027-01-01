@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Archivo_Black } from "next/font/google";
 import "./globals.css";
+import ProfileGate from "@/components/ProfileGate";
 import NavBar from "@/components/NavBar";
 import { AuthPromptProvider } from "@/components/AuthPrompt";
 import LoadingScreen from "@/components/LoadingScreen";
@@ -52,7 +53,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <AuthPromptProvider>
           <NavBar />
           <div className="flex flex-1 flex-col">
-            <LoadingScreen>{children}</LoadingScreen>
+            <LoadingScreen>
+              <ProfileGate />
+              {children}
+            </LoadingScreen>
           </div>
           <SiteFooter />
         </AuthPromptProvider>
