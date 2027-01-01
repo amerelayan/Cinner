@@ -1,5 +1,7 @@
 import json
+import logging
 import os
+import re
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -30,6 +32,8 @@ from app.tmdb import (
     fetch_movie_details,
     search_movies,
 )
+
+logger = logging.getLogger(__name__)
 
 VALID_AGE_PREFERENCES = [
     "new", "last_5_years", "last_10_years", "last_20_years", "25_plus_years", "no_preference",
@@ -542,24 +546,88 @@ class ProfileCreate(BaseModel):
     username: str
 
 
+USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_]{3,20}")
+USERNAME_RULES = "Username must be 3-20 characters, using only letters, numbers, and underscores"
+
+
+def _validate_username(username: str) -> str:
+    # Checked here rather than in a pydantic validator so `detail` stays a plain string
+    # the frontend can show as is.
+    if not USERNAME_PATTERN.fullmatch(username):
+        raise HTTPException(status_code=422, detail=USERNAME_RULES)
+    return username
+
+
+async def _username_taken(conn, username: str) -> bool:
+    return await conn.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM public.profiles WHERE lower(username) = lower($1))", username
+    )
+
+
+@app.get("/username-available")
+async def username_available(username: str):
+    """Lets sign-up reject a bad or taken username before the auth account is created."""
+    _validate_username(username)
+    async with app.state.pool.acquire() as conn:
+        return {"available": not await _username_taken(conn, username)}
+
+
 @app.post("/profile", status_code=201)
 async def create_profile(payload: ProfileCreate, user: dict = Depends(get_current_user)):
     user_id = user["sub"]
+    username = _validate_username(payload.username)
     async with app.state.pool.acquire() as conn:
+        # A repeated request (double click, second tab) keeps the profile already there.
+        existing = await conn.fetchval("SELECT username FROM public.profiles WHERE id = $1", user_id)
+        if existing is not None:
+            return {"id": user_id, "username": existing}
+        if await _username_taken(conn, username):
+            raise HTTPException(status_code=409, detail="Username is already taken")
         try:
             await conn.execute(
                 "INSERT INTO public.profiles (id, username) VALUES ($1, $2)",
                 user_id,
-                payload.username,
+                username,
             )
         except asyncpg.UniqueViolationError:
             raise HTTPException(status_code=409, detail="Username is already taken")
         except asyncpg.CheckViolationError:
-            raise HTTPException(
-                status_code=422,
-                detail="Username must be 3-20 characters, using only letters, numbers, and underscores",
-            )
-    return {"id": user_id, "username": payload.username}
+            raise HTTPException(status_code=422, detail=USERNAME_RULES)
+        except asyncpg.ForeignKeyViolationError:
+            # A token stays valid for a while after its account is deleted.
+            raise HTTPException(status_code=401, detail="This account no longer exists")
+    return {"id": user_id, "username": username}
+
+
+# Everything stored per user, in the order it is deleted. Profiles go last because the
+# other tables may reference them.
+USER_DATA_TABLES = ["events", "match_calculations", "ratings", "favorites", "watched", "watchlist"]
+
+
+@app.delete("/account", status_code=204)
+async def delete_account(user: dict = Depends(get_current_user)):
+    """Permanently deletes the caller's data and their login, all or nothing.
+
+    The login is removed through the database connection the app already has, so no
+    Supabase secret key is needed. Supabase cascades the delete to sessions and identities.
+    """
+    user_id = user["sub"]
+    try:
+        async with app.state.pool.acquire() as conn:
+            async with conn.transaction():
+                for table in USER_DATA_TABLES:
+                    await conn.execute(f"DELETE FROM public.{table} WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM public.profiles WHERE id = $1", user_id)
+                result = await conn.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+                # Row-level security can turn a delete into a silent no-op, and would hide the
+                # row from a SELECT too, so go by the number of rows actually deleted.
+                if result != "DELETE 1":
+                    raise RuntimeError("auth.users row was not deleted")
+    except (asyncpg.PostgresError, RuntimeError):
+        logger.exception("Account deletion failed and was rolled back")
+        raise HTTPException(
+            status_code=500, detail="Your account could not be deleted. Nothing was removed."
+        )
 
 
 @app.get("/genres")

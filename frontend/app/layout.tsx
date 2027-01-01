@@ -4,6 +4,7 @@ import "./globals.css";
 import NavBar from "@/components/NavBar";
 import { AuthPromptProvider } from "@/components/AuthPrompt";
 import LoadingScreen from "@/components/LoadingScreen";
+import ProfileGate from "@/components/ProfileGate";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -43,7 +44,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <AuthPromptProvider>
           <NavBar />
           <div className="flex flex-1 flex-col">
-            <LoadingScreen>{children}</LoadingScreen>
+            <LoadingScreen>
+              <ProfileGate />
+              {children}
+            </LoadingScreen>
           </div>
         </AuthPromptProvider>
       </body>

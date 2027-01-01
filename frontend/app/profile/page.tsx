@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { AuthPromptCard } from "@/components/AuthPrompt";
+import DeleteAccount from "@/components/DeleteAccount";
 import { API_BASE_URL } from "@/lib/api";
 
 type Favorite = { tmdb_id: number; title: string; poster_path: string | null };
@@ -246,6 +247,8 @@ export default function ProfilePage() {
           ))}
         </div>
       </div>
+
+      <DeleteAccount username={profile.username} />
     </main>
   );
 }
