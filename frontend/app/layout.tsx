@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Archivo_Black } from "next/font/google";
 import "./globals.css";
+import ProfileGate from "@/components/ProfileGate";
 import NavBar from "@/components/NavBar";
 import { AuthPromptProvider } from "@/components/AuthPrompt";
 import LoadingScreen from "@/components/LoadingScreen";
-import ProfileGate from "@/components/ProfileGate";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
