@@ -37,7 +37,9 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-foreground">Your account:</strong> email address, username, and
             password. Supabase, the login service, handles the password and keeps it only in hashed
-            form.
+            form. If you log in with Google, Supabase also stores your Google name, profile picture
+            link, and account ID. Cinner never sees your Google password, and shows only the
+            username you choose.
           </li>
           <li>
             <strong className="text-foreground">Your profile:</strong> your answers to the
@@ -75,9 +77,9 @@ export default function PrivacyPage() {
 
       <Section title="What stays in your browser">
         <p>
-          Cinner uses your browser&apos;s storage to keep you logged in and to remember, until you
-          close the tab, that the server is awake. It doesn&apos;t use advertising or tracking
-          cookies.
+          Cinner uses your browser&apos;s storage to keep you logged in. Until you close the tab, it
+          can also remember that the server is awake, the page you were on before logging in, and the
+          ID of your account. It doesn&apos;t use advertising or tracking cookies.
         </p>
       </Section>
 
@@ -86,6 +88,10 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-foreground">Supabase</strong> holds the accounts and the
             database.
+          </li>
+          <li>
+            <strong className="text-foreground">Google</strong> handles the login if you choose to
+            log in with Google, so it knows that you use Cinner.
           </li>
           <li>
             <strong className="text-foreground">Vercel</strong> hosts the website, and{" "}
@@ -111,12 +117,13 @@ export default function PrivacyPage() {
           is otherwise kept until your account is deleted.
         </p>
         <p>
-          To have your account and its data deleted, log in and ask through the{" "}
+          To delete your account and its data, use <strong>Delete account</strong> at the bottom of
+          your profile page. If you don&apos;t see it there, log in and ask through the{" "}
           <Link href="/feedback" className={LINK}>
             feedback form
           </Link>
-          . Being logged in shows that the account is yours. Use the same form for any question about
-          privacy.
+          , since being logged in shows that the account is yours. Use the same form for any question
+          about privacy.
         </p>
       </Section>
     </main>
