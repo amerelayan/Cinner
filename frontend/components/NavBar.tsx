@@ -44,11 +44,11 @@ export default function NavBar() {
     <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
         <Link href="/" className="flex items-center gap-2" style={{ color: "#e0262e" }}>
-          <FilmReelIcon className="h-5 w-5" />
-          <span className="font-display text-xl tracking-[0.15em]">CINNER</span>
+          <FilmReelIcon className="h-5 w-5 max-[359px]:hidden" />
+          <span className="font-display text-xl tracking-[0.15em] max-[359px]:text-base">CINNER</span>
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm tracking-wide text-muted sm:flex">
+        <nav className="hidden items-center gap-6 text-sm tracking-wide text-muted md:flex">
           <Link href="/search" className={NAV_LINK}>
             MOVIES
           </Link>
@@ -63,18 +63,18 @@ export default function NavBar() {
           </Link>
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {loggedIn === true && (
             <>
               <Link
                 href="/profile"
-                className={`text-sm text-muted sm:hidden ${NAV_LINK}`}
+                className={`text-sm text-muted md:hidden ${NAV_LINK}`}
               >
                 PROFILE
               </Link>
               <button
                 onClick={handleLogout}
-                className={`rounded border border-border px-4 py-1.5 text-sm text-foreground transition-colors hover:border-accent ${BUTTON_FONT}`}
+                className={`rounded border border-border whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-4 sm:text-sm text-foreground transition-colors hover:border-accent ${BUTTON_FONT}`}
               >
                 LOG OUT
               </button>
@@ -84,13 +84,13 @@ export default function NavBar() {
             <>
               <Link
                 href="/login"
-                className={`rounded border border-border px-4 py-1.5 text-sm text-foreground transition-colors hover:border-accent ${BUTTON_FONT}`}
+                className={`rounded border border-border whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-4 sm:text-sm text-foreground transition-colors hover:border-accent ${BUTTON_FONT}`}
               >
                 LOG IN
               </Link>
               <Link
                 href="/signup"
-                className={`rounded bg-accent px-4 py-1.5 text-sm text-white transition-colors hover:bg-accent-hover ${BUTTON_FONT}`}
+                className={`rounded bg-accent whitespace-nowrap px-2.5 py-1.5 text-xs sm:px-4 sm:text-sm text-white transition-colors hover:bg-accent-hover ${BUTTON_FONT}`}
               >
                 SIGN UP
               </Link>
@@ -101,7 +101,7 @@ export default function NavBar() {
             onClick={() => setMenuOpen((open) => !open)}
             aria-label="Toggle menu"
             aria-expanded={menuOpen}
-            className="flex h-8 w-8 items-center justify-center text-muted transition-colors hover:text-foreground sm:hidden"
+            className="flex h-8 w-8 items-center justify-center text-muted transition-colors hover:text-foreground md:hidden"
           >
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               {menuOpen ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
@@ -111,7 +111,7 @@ export default function NavBar() {
       </div>
 
       {menuOpen && (
-        <nav className="flex flex-col gap-1 border-t border-border px-4 py-3 text-sm tracking-wide text-muted sm:hidden">
+        <nav className="flex flex-col gap-1 border-t border-border px-4 py-3 text-sm tracking-wide text-muted md:hidden">
           <Link href="/search" className="py-2" onClick={() => setMenuOpen(false)}>
             MOVIES
           </Link>

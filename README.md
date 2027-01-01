@@ -109,6 +109,7 @@ backend/
     omdb.py                 OMDb API client (IMDb/RT ratings)
     movie_lists.py         Hourly-cached trending/top-rated/popular lists
     featured.py            Homepage poster wall selection
+    feedback.py            Feedback form endpoint (table: sql/feedback.sql)
     recommendations/
       vectorize.py          Movie -> feature vector
       taste.py              User interactions -> taste vector
