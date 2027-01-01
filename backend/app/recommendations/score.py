@@ -2,42 +2,49 @@
 actually care about — Match % and Predicted Rating — plus a short, honest
 explanation of why.
 
-Two clearly separate ideas, on purpose:
-    Match %            how well this movie fits their known taste overall
-                        (cosine similarity between two vectors)
-    Predicted Rating    the actual 1-10 score we think they'd give it
-                        (a small per-user regression model, when there's
-                        enough rating history to train one — otherwise a
-                        documented, honest fallback)
+    Match %            how likely this movie is to be a good pick for them:
+                        how similar it is to what they like, plus how well
+                        regarded it is in general
+    Predicted Rating    the actual 1-10 score we think they'd give it: the
+                        movie's worldwide rating, corrected for how generous
+                        this person is and for what they in particular like
 """
+
+from typing import NamedTuple
 
 import numpy as np
 from sklearn.linear_model import Ridge
 
 MIN_RATINGS_FOR_REGRESSION = 5
-FALLBACK_BASELINE_RATING = 6.5
 
-# Small-sample, high-dimensional regression (a handful of ratings against a
-# 114-dimension feature space) overfits and extrapolates wildly without
-# strong regularization — this alpha trades some fit for a much more
-# trustworthy prediction once ratings are still scarce.
-RIDGE_ALPHA = 5.0
+# Ridge's built-in caution: higher means the personal model needs more evidence
+# before it moves a prediction away from the movie's general reputation.
+RIDGE_ALPHA = 1.0
 
 # Same idea as IMDB's own weighted-rating formula: a movie's own worldwide
-# TMDB score is only as trustworthy as the number of people who voted on it.
-# BAYESIAN_VOTE_WEIGHT is "how many votes worth of trust" a neutral prior
+# score is only as trustworthy as the number of people who voted on it.
+# QUALITY_PRIOR_VOTE_WEIGHT is "how many votes worth of trust" a neutral prior
 # gets — a movie with far fewer votes than that gets pulled hard toward the
 # prior; one with far more is trusted almost at face value.
 QUALITY_PRIOR_MEAN = 6.5
 QUALITY_PRIOR_VOTE_WEIGHT = 200.0
 
 
-def _quality_anchor(movie: dict) -> float:
+class RatedMovie(NamedTuple):
+    vector: np.ndarray
+    rating: float
+    quality: float  # quality_anchor() of the movie
+
+
+class RatingModel(NamedTuple):
+    offset: float
+    ridge: Ridge
+
+
+def quality_anchor(movie: dict) -> float:
     """The movie's own worldwide reception, independent of any one user's
-    taste — used to keep Predicted Rating grounded in reality, especially
-    when we don't yet have enough personal data to trust a learned model.
-    Prefers the real IMDb rating (via OMDb) when we have it, since it's a
-    more widely-trusted "is this actually good" signal than TMDB's own —
+    taste. Prefers the real IMDb rating (via OMDb) when we have it, since it's
+    a more widely-trusted "is this actually good" signal than TMDB's own —
     falling back to TMDB's rating for movies OMDb has no match for."""
     imdb_rating = movie.get("imdb_rating")
     rating = float(imdb_rating) if imdb_rating else float(movie.get("tmdb_rating") or 0)
@@ -49,105 +56,83 @@ def _quality_anchor(movie: dict) -> float:
     )
 
 
-# Cosine similarity ranges -1..1 in theory, but in this 114-dimension space
-# it never gets close to using that full range in practice, in either
-# direction. Checked directly: even a real user's own literal favorite
-# (a movie that helped build their taste vector) only reached cosine 0.79,
-# and a genuinely mismatched movie (a modern blockbuster against a classic-
-# crime-leaning taste) still scored 0.31 — not near 0. That's not a bug in
-# any one movie; with 114 sparse dimensions, two *different* movies (even a
-# person's own favorite vs. their own taste vector) essentially never align
-# perfectly, and a completely unrelated movie still shares some baseline
-# (language, being a movie at all, moderate popularity). Naively rescaling
-# either the full -1..1 range or a clamped 0..1 range still compresses every
-# real result into a narrow, high-looking band. These bounds are calibrated
-# to where real cosine values actually land, so a genuine best-possible
-# match reads near 100 and a genuinely poor one reads convincingly low
-# instead of merely "less high."
-MATCH_COSINE_FLOOR = 0.2
-MATCH_COSINE_CEILING = 0.8
+# One extra point of worldwide rating is worth as much as 0.25 of cosine
+# similarity. Similarity alone can't tell a great heist movie from a terrible
+# one, and a good rating alone isn't personal; offline, the two together beat
+# either one by a wide margin.
+QUALITY_WEIGHT = 0.25
+
+# Where real scores land (measured on ~11,000 movies): a random movie is around
+# 1.9, and the best pick on someone's For You page around 2.7. Stretching this
+# range over 0-100 makes the number readable; it does not change the order.
+MATCH_SCORE_FLOOR = 1.4
+MATCH_SCORE_CEILING = 2.9
 
 
-def compute_match_percentage(taste_vector: np.ndarray, movie_vector: np.ndarray) -> float:
+def compute_match_percentage(
+    taste_vector: np.ndarray, movie_vector: np.ndarray, movie: dict
+) -> float:
     taste_norm = np.linalg.norm(taste_vector)
     movie_norm = np.linalg.norm(movie_vector)
-    if taste_norm == 0 or movie_norm == 0:
-        return 0.0
-
-    cosine = float(np.dot(taste_vector, movie_vector) / (taste_norm * movie_norm))
-    stretched = (cosine - MATCH_COSINE_FLOOR) / (MATCH_COSINE_CEILING - MATCH_COSINE_FLOOR)
+    # Nothing known about their taste (or the movie) yet: no similarity to claim,
+    # so only the movie's general quality counts.
+    similarity = 0.0
+    if taste_norm > 0 and movie_norm > 0:
+        similarity = float(np.dot(taste_vector, movie_vector) / (taste_norm * movie_norm))
+    score = similarity + QUALITY_WEIGHT * quality_anchor(movie)
+    stretched = (score - MATCH_SCORE_FLOOR) / (MATCH_SCORE_CEILING - MATCH_SCORE_FLOOR)
     return round(max(0.0, min(1.0, stretched)) * 100, 1)
 
 
-def fit_rating_model(rated_movies: list[tuple[np.ndarray, float]]) -> Ridge | None:
-    """Fits the per-user regression once, so scoring many candidate movies
-    (e.g. an entire For You page) reuses one fitted model instead of
-    refitting it from scratch for every single candidate."""
+def _generosity_offset(rated_movies: list[RatedMovie]) -> float:
+    """How much higher or lower than the rest of the world this person rates,
+    on average. The +2 keeps one or two ratings from counting as a pattern."""
+    return sum(m.rating - m.quality for m in rated_movies) / (len(rated_movies) + 2)
+
+
+def fit_rating_model(rated_movies: list[RatedMovie]) -> RatingModel | None:
+    """Fits the per-user model once, so scoring many candidate movies (e.g. an
+    entire For You page) reuses it instead of refitting for every candidate.
+
+    Ridge does not learn the rating itself, only what is left over once the
+    movie's worldwide rating and this person's generosity are accounted for:
+    "likes sci-fi more than most people do". With little evidence it learns
+    almost nothing, and the prediction safely falls back to those two."""
     if len(rated_movies) < MIN_RATINGS_FOR_REGRESSION:
         return None
-    X = np.array([vector for vector, _ in rated_movies])
-    y = np.array([rating for _, rating in rated_movies])
-    model = Ridge(alpha=RIDGE_ALPHA)
-    model.fit(X, y)
-    return model
+    offset = _generosity_offset(rated_movies)
+    X = np.array([m.vector / (np.linalg.norm(m.vector) or 1.0) for m in rated_movies])
+    y = np.array([m.rating - m.quality - offset for m in rated_movies])
+    return RatingModel(offset, Ridge(alpha=RIDGE_ALPHA, fit_intercept=False).fit(X, y))
 
 
 def predict_rating_with_model(
-    model: Ridge | None,
-    rated_movies: list[tuple[np.ndarray, float]],
+    model: RatingModel | None,
+    rated_movies: list[RatedMovie],
     movie_vector: np.ndarray,
     match_pct: float,
     movie: dict,
 ) -> tuple[float, str]:
     """Returns (predicted_rating, method) — method is "regression" when a
     fitted model is available, "fallback" otherwise, so callers/UI can be
-    honest about which one produced the number.
-
-    Both branches blend in the movie's own worldwide TMDB score (see
-    _quality_anchor) rather than relying purely on the personal signal. This
-    matters most for the regression branch: Ridge is fit to minimize error
-    against the user's past ratings, so if those ratings have little or no
-    spread (e.g. someone has only ever rated movies 9 or 10 so far), there is
-    nothing in the data for the model to learn a *difference* from — the
-    mathematically correct fit degenerates to predicting that same constant
-    for every movie, regardless of the movie's actual features. Weighting the
-    personal prediction by how much real variance it was trained on (and
-    otherwise leaning on the movie's real-world reception) keeps predictions
-    grounded until there's enough personal signal to trust on its own.
-    """
-    quality_anchor = _quality_anchor(movie)
+    honest about which one produced the number."""
+    quality = quality_anchor(movie)
 
     if model is not None:
-        raw_prediction = float(model.predict(movie_vector.reshape(1, -1))[0])
+        unit_vector = movie_vector / (np.linalg.norm(movie_vector) or 1.0)
+        personal = float(model.ridge.predict(unit_vector.reshape(1, -1))[0])
+        predicted, method = quality + model.offset + personal, "regression"
+    else:
+        # Too few ratings to learn specific tastes from, so nudge by Match %
+        # instead — at most half a point, since it's only a rough signal.
+        nudge = (match_pct - 50) / 50 * 0.5
+        predicted, method = quality + _generosity_offset(rated_movies) + nudge, "fallback"
 
-        ratings = [rating for _, rating in rated_movies]
-        rating_spread = float(np.std(ratings))
-        # A 2-point spread (e.g. rating movies anywhere from 6 to 8) is
-        # treated as "plenty of variety to learn from"; less than that scales
-        # trust in the model down smoothly rather than as a hard cutoff.
-        variance_confidence = min(1.0, rating_spread / 2.0)
-        personal_weight = 0.3 + 0.55 * variance_confidence  # ranges 0.3-0.85
-
-        predicted = personal_weight * raw_prediction + (1 - personal_weight) * quality_anchor
-        return round(min(10.0, max(1.0, predicted)), 1), "regression"
-
-    baseline = (
-        float(np.mean([rating for _, rating in rated_movies]))
-        if rated_movies
-        else FALLBACK_BASELINE_RATING
-    )
-    # Not enough ratings yet to trust a fitted model — nudge their own average
-    # (or a neutral baseline, if they have no ratings at all) up or down by
-    # how well this movie matches their taste, capped at +/-2 points so a
-    # single data point can't swing the estimate to the extremes.
-    adjustment = (match_pct - 50) / 50 * 2.0
-    personal_guess = baseline + adjustment
-    predicted = 0.5 * personal_guess + 0.5 * quality_anchor
-    return round(min(10.0, max(1.0, predicted)), 1), "fallback"
+    return round(min(10.0, max(1.0, predicted)), 1), method
 
 
 def predict_rating(
-    rated_movies: list[tuple[np.ndarray, float]],
+    rated_movies: list[RatedMovie],
     movie_vector: np.ndarray,
     match_pct: float,
     movie: dict,

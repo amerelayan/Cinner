@@ -6,7 +6,7 @@ Deliberately a standalone script, not a service: no new database tables,
 no scheduler, nothing users ever hit. It connects read-only to the same
 database everything else uses, and calls the *actual* production functions
 (_build_taste_vector, fit_rating_model, predict_rating_with_model,
-compute_match_percentage, _has_prestige_affinity) rather than a parallel
+compute_match_percentage) rather than a parallel
 reimplementation — an evaluation that tested an approximation of the system
 would prove nothing about the system that actually ships.
 
@@ -37,18 +37,20 @@ from sklearn.metrics import roc_auc_score
 from app.db import create_db_pool
 
 from app.recommendations.score import (
-    _quality_anchor,
+    RatedMovie,
     compute_match_percentage,
     fit_rating_model,
     predict_rating_with_model,
+    quality_anchor,
 )
 from app.recommendations.taste import (
-    GENRE_DIMS,
     _build_taste_vector,
     _fetch_user_interactions,
-    _has_prestige_affinity,
 )
 from app.recommendations.vectorize import vectorize_movie
+from app.tmdb import VALID_GENRES
+
+GENRE_DIMS = len(VALID_GENRES)
 
 RANK_K = 8  # matches SECTION_SIZE elsewhere — what a real "For You" row shows
 NUM_NEGATIVES = 49  # candidate pool per fold = 1 relevant + 49 sampled negatives
@@ -59,8 +61,8 @@ MOVIE_COLUMNS = """id, genres, main_cast, director, language, release_date,
 
 def _genre_only_similarity(taste_vector: np.ndarray, movie_vector: np.ndarray) -> float:
     """A minimal content-based baseline: cosine similarity using only the
-    19 genre dimensions, ignoring cast/director/keywords/numeric entirely —
-    answers "how much is the other 95 dimensions of vectorize.py actually
+    19 genre dimensions, ignoring era/cast/director/keywords entirely —
+    answers "how much is the rest of vectorize.py actually
     buying us over the simplest possible content signal?"."""
     t, m = taste_vector[:GENRE_DIMS], movie_vector[:GENRE_DIMS]
     t_norm, m_norm = np.linalg.norm(t), np.linalg.norm(m)
@@ -96,11 +98,7 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
     )
     movie_rows = {r["id"]: dict(r) for r in rows}
     movie_vectors = {mid: vectorize_movie(row) for mid, row in movie_rows.items()}
-    quality_by_id = {
-        mid: float(row["imdb_rating"] or row["tmdb_rating"] or 0)
-        for mid, row in movie_rows.items()
-        if row["imdb_rating"] or row["tmdb_rating"]
-    }
+    quality_by_id = {mid: quality_anchor(row) for mid, row in movie_rows.items()}
 
     labeled_ids = interactions["favorites"] | set(interactions["ratings"])
     folds = []
@@ -117,28 +115,25 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
             "watched": interactions["watched"] - {held_out_id},
             "watchlist": interactions["watchlist"] - {held_out_id},
         }
-        engaged_ids = fold_interactions["favorites"] | {
-            m for m, r in fold_interactions["ratings"].items() if r >= 7
-        }
-        engaged_ratings = [quality_by_id[i] for i in engaged_ids if i in quality_by_id]
-        prestige = _has_prestige_affinity(engaged_ratings)
-
-        taste_with_onboarding = _build_taste_vector(fold_interactions, movie_vectors, profile, prestige)
-        taste_no_onboarding = _build_taste_vector(fold_interactions, movie_vectors, None, False)
+        taste_with_onboarding = _build_taste_vector(fold_interactions, movie_vectors, profile)
+        taste_no_onboarding = _build_taste_vector(fold_interactions, movie_vectors, None)
 
         movie_vector = movie_vectors[held_out_id]
-        match_pct = compute_match_percentage(taste_with_onboarding, movie_vector)
+        match_pct = compute_match_percentage(
+            taste_with_onboarding, movie_vector, movie_rows[held_out_id]
+        )
 
         predicted_rating, personal_mean_baseline = None, None
         if actual_rating is not None:
             rated_movies_fold = [
-                (movie_vectors[m], r) for m, r in fold_interactions["ratings"].items() if m in movie_vectors
+                RatedMovie(movie_vectors[m], r, quality_by_id[m])
+                for m, r in fold_interactions["ratings"].items() if m in movie_vectors
             ]
             model = fit_rating_model(rated_movies_fold)
             predicted_rating, _ = predict_rating_with_model(
                 model, rated_movies_fold, movie_vector, match_pct, movie_rows[held_out_id]
             )
-            other_ratings = [r for _, r in rated_movies_fold]
+            other_ratings = [m.rating for m in rated_movies_fold]
             personal_mean_baseline = float(np.mean(other_ratings)) if other_ratings else 6.5
 
         folds.append(
@@ -150,7 +145,7 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
                 "match_pct": match_pct,
                 "predicted_rating": predicted_rating,
                 "personal_mean_baseline": personal_mean_baseline,
-                "popularity_baseline": _quality_anchor(movie_rows[held_out_id]),
+                "popularity_baseline": quality_anchor(movie_rows[held_out_id]),
                 "taste_with_onboarding": taste_with_onboarding,
                 "taste_no_onboarding": taste_no_onboarding,
                 "movie_vector": movie_vector,
@@ -199,10 +194,10 @@ async def _rank_fold(conn, fold: dict) -> dict:
     cinner_scores, cinner_ablated_scores, popularity_scores, rating_scores, genre_scores = {}, {}, {}, {}, {}
     for c in candidates:
         vec = fold["movie_vector"] if c["id"] == relevant_id else vectorize_movie(c)
-        cinner_scores[c["id"]] = compute_match_percentage(fold["taste_with_onboarding"], vec)
-        cinner_ablated_scores[c["id"]] = compute_match_percentage(fold["taste_no_onboarding"], vec)
+        cinner_scores[c["id"]] = compute_match_percentage(fold["taste_with_onboarding"], vec, c)
+        cinner_ablated_scores[c["id"]] = compute_match_percentage(fold["taste_no_onboarding"], vec, c)
         popularity_scores[c["id"]] = float(c.get("popularity") or 0)
-        rating_scores[c["id"]] = _quality_anchor(c)
+        rating_scores[c["id"]] = quality_anchor(c)
         genre_scores[c["id"]] = _genre_only_similarity(fold["taste_with_onboarding"], vec)
 
     return {

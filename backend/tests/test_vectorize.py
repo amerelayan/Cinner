@@ -58,8 +58,19 @@ class TestVectorizeMovie:
         unknown = vectorize_movie(_movie(language="xx-not-real"))
         assert not np.array_equal(known, unknown)
 
-    def test_extreme_runtime_and_votes_stay_finite_and_bounded(self):
-        vector = vectorize_movie(
-            _movie(runtime_minutes=99999, vote_count=10_000_000, popularity=1_000_000)
+    def test_similarity_does_not_depend_on_how_many_keywords_a_movie_has(self):
+        """Regression test: well-known movies have the most keywords, and used
+        to get a lower Match % just for that."""
+        def similarity(a, b):
+            return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+        taste = vectorize_movie(_movie(keywords=["space"]))
+        few = vectorize_movie(_movie(keywords=["a", "b", "c"]))
+        many = vectorize_movie(_movie(keywords=[f"tag {i}" for i in range(30)]))
+        assert abs(similarity(taste, few) - similarity(taste, many)) < 0.06
+
+    def test_movies_from_nearby_years_are_more_alike_than_distant_ones(self):
+        y1999, y2001, y1960 = (
+            vectorize_movie(_movie(release_date=datetime.date(y, 1, 1))) for y in (1999, 2001, 1960)
         )
-        assert np.all(np.isfinite(vector))
+        assert np.dot(y1999, y2001) > np.dot(y1999, y1960)

@@ -1,63 +1,62 @@
 import numpy as np
-import pytest
 
 from app.recommendations.score import (
     compute_match_percentage,
     fit_rating_model,
     predict_rating_with_model,
     MIN_RATINGS_FOR_REGRESSION,
+    RatedMovie,
 )
+from app.recommendations.vectorize import VECTOR_DIMS
 
 
 def _movie(imdb_rating=None, tmdb_rating=7.0, vote_count=1000):
     return {"imdb_rating": imdb_rating, "tmdb_rating": tmdb_rating, "vote_count": vote_count}
 
 
-def _vector(seed: int, dims: int = 114) -> np.ndarray:
+def _rated(vector, rating, quality=7.0):
+    return RatedMovie(vector, rating, quality)
+
+
+def _vector(seed: int, dims: int = VECTOR_DIMS) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return rng.random(dims)
 
 
 class TestMatchPercentage:
-    def test_identical_vectors_score_100(self):
+    def test_a_perfect_fit_scores_near_100_if_the_movie_is_good(self):
         v = _vector(1)
-        assert compute_match_percentage(v, v) == 100.0
+        assert compute_match_percentage(v, v, _movie(tmdb_rating=8.0)) == 100.0
+        assert 85 < compute_match_percentage(v, v, _movie(tmdb_rating=7.0)) < 100
 
-    def test_zero_taste_vector_scores_zero(self):
-        taste = np.zeros(114)
-        movie = _vector(2)
-        assert compute_match_percentage(taste, movie) == 0.0
+    def test_unknown_taste_scores_low_but_still_ranks_by_quality(self):
+        unknown = np.zeros(VECTOR_DIMS)
+        good = compute_match_percentage(unknown, _vector(2), _movie(tmdb_rating=8.5))
+        bad = compute_match_percentage(unknown, _vector(2), _movie(tmdb_rating=6.0))
+        assert 50 > good > bad
 
-    def test_zero_movie_vector_scores_zero(self):
-        taste = _vector(3)
-        movie = np.zeros(114)
-        assert compute_match_percentage(taste, movie) == 0.0
-
-    def test_orthogonal_vectors_score_at_or_below_floor(self):
-        taste = np.zeros(114)
-        taste[0] = 1.0
-        movie = np.zeros(114)
-        movie[1] = 1.0
-        # cosine similarity is 0, which is below MATCH_COSINE_FLOOR (0.2),
-        # so it should clamp to the bottom of the scale rather than go negative.
-        assert compute_match_percentage(taste, movie) == 0.0
+    def test_between_equally_similar_movies_the_better_rated_one_wins(self):
+        taste, movie = _vector(1), _vector(2)
+        good = compute_match_percentage(taste, movie, _movie(tmdb_rating=8.0))
+        bad = compute_match_percentage(taste, movie, _movie(tmdb_rating=5.0))
+        assert good > bad
 
     def test_result_is_always_within_0_to_100(self):
         for seed in range(20):
             taste = _vector(seed)
             movie = _vector(seed + 100)
-            pct = compute_match_percentage(taste, movie)
+            pct = compute_match_percentage(taste, movie, _movie())
             assert 0.0 <= pct <= 100.0
 
     def test_more_similar_vectors_score_higher(self):
-        taste = np.ones(114)
-        close_movie = np.ones(114)
+        taste = np.ones(VECTOR_DIMS)
+        close_movie = np.ones(VECTOR_DIMS)
         close_movie[0] = 0.9
-        far_movie = np.zeros(114)
+        far_movie = np.zeros(VECTOR_DIMS)
         far_movie[0] = 1.0
-        assert compute_match_percentage(taste, close_movie) > compute_match_percentage(
-            taste, far_movie
-        )
+        assert compute_match_percentage(
+            taste, close_movie, _movie()
+        ) > compute_match_percentage(taste, far_movie, _movie())
 
 
 class TestPredictRatingFallback:
@@ -81,7 +80,7 @@ class TestPredictRatingFallback:
         movie = _movie(imdb_rating=9.5, tmdb_rating=9.5, vote_count=100000)
         predicted, _ = predict_rating_with_model(
             model=None,
-            rated_movies=[(_vector(1), 10.0), (_vector(2), 10.0)],
+            rated_movies=[_rated(_vector(1), 10.0), _rated(_vector(2), 10.0)],
             movie_vector=_vector(3),
             match_pct=100.0,
             movie=movie,
@@ -90,7 +89,7 @@ class TestPredictRatingFallback:
 
     def test_higher_match_pct_nudges_fallback_prediction_up(self):
         movie = _movie(imdb_rating=7.0, tmdb_rating=7.0, vote_count=1000)
-        rated_movies = [(_vector(1), 7.0), (_vector(2), 7.0)]
+        rated_movies = [_rated(_vector(1), 7.0), _rated(_vector(2), 7.0)]
         low_match, _ = predict_rating_with_model(None, rated_movies, _vector(3), 10.0, movie)
         high_match, _ = predict_rating_with_model(None, rated_movies, _vector(3), 90.0, movie)
         assert high_match > low_match
@@ -100,7 +99,7 @@ class TestPredictRatingRegression:
     """Enough ratings to fit a real per-user model."""
 
     def test_uses_regression_once_enough_ratings_exist(self):
-        rated_movies = [(_vector(i), float(5 + (i % 5))) for i in range(MIN_RATINGS_FOR_REGRESSION)]
+        rated_movies = [_rated(_vector(i), float(5 + (i % 5))) for i in range(MIN_RATINGS_FOR_REGRESSION)]
         model = fit_rating_model(rated_movies)
         assert model is not None
         predicted, method = predict_rating_with_model(
@@ -110,58 +109,33 @@ class TestPredictRatingRegression:
         assert 1.0 <= predicted <= 10.0
 
     def test_no_model_below_minimum_ratings_threshold(self):
-        rated_movies = [(_vector(i), 8.0) for i in range(MIN_RATINGS_FOR_REGRESSION - 1)]
+        rated_movies = [_rated(_vector(i), 8.0) for i in range(MIN_RATINGS_FOR_REGRESSION - 1)]
         assert fit_rating_model(rated_movies) is None
 
-    def test_low_variance_ratings_still_lean_on_quality_anchor(self):
-        """A user who has only ever rated movies 9 or 10 gives Ridge nothing to
-        learn a *difference* from — predictions should stay grounded near the
-        movie's real-world quality anchor rather than blindly extrapolating."""
-        rated_movies = [(_vector(i), 9.5) for i in range(10)]
+    def test_a_generous_rater_still_gets_low_predictions_for_bad_movies(self):
+        """Someone who rates everything 9.5 should not be told they'd give a
+        badly reviewed movie a 9.5 too."""
+        rated_movies = [_rated(_vector(i), 9.5) for i in range(10)]
         model = fit_rating_model(rated_movies)
-        low_quality_movie = _movie(imdb_rating=3.0, tmdb_rating=3.0, vote_count=50000)
-        predicted, _ = predict_rating_with_model(
-            model, rated_movies, _vector(500), 50.0, low_quality_movie
+        bad, _ = predict_rating_with_model(
+            model, rated_movies, _vector(500), 50.0, _movie(tmdb_rating=3.0, vote_count=50000)
         )
-        # Should be pulled well below the user's own constant 9.5 average by
-        # the movie's genuinely poor real-world reception.
-        assert predicted < 9.5
-
-    def test_high_variance_ratings_trust_the_personal_model_more(self):
-        """More spread in past ratings should increase how much weight the
-        personal regression gets relative to the quality anchor: with a
-        low-quality movie, a high-variance rating history (which the model
-        can actually learn a real relationship from) should pull the
-        prediction further from the quality anchor than a flat, low-variance
-        history does."""
-        rng = np.random.default_rng(42)
-        vectors = [rng.random(114) for _ in range(10)]
-        varied_ratings = [(vectors[i], float(v)) for i, v in enumerate([1, 3, 5, 6, 8, 9, 10, 2, 7, 4])]
-        flat_ratings = [(vectors[i], 9.5) for i in range(10)]
-
-        low_quality_movie = _movie(imdb_rating=3.0, tmdb_rating=3.0, vote_count=50000)
-        quality_anchor = 3.0
-        target_vector = rng.random(114)
-
-        varied_model = fit_rating_model(varied_ratings)
-        flat_model = fit_rating_model(flat_ratings)
-
-        varied_pred, _ = predict_rating_with_model(
-            varied_model, varied_ratings, target_vector, 50.0, low_quality_movie
+        good, _ = predict_rating_with_model(
+            model, rated_movies, _vector(500), 50.0, _movie(tmdb_rating=8.0, vote_count=50000)
         )
-        flat_pred, _ = predict_rating_with_model(
-            flat_model, flat_ratings, target_vector, 50.0, low_quality_movie
-        )
+        assert bad < 7 < good
 
-        assert 1.0 <= varied_pred <= 10.0
-        assert 1.0 <= flat_pred <= 10.0
-        # The flat/low-variance history has personal_weight capped near its
-        # floor (0.3), so it should sit closer to the quality anchor than the
-        # high-variance history, which earns a much higher personal_weight.
-        assert abs(flat_pred - quality_anchor) < abs(varied_pred - quality_anchor)
+    def test_learns_a_personal_taste_that_differs_from_the_crowd(self):
+        liked, disliked = np.zeros(VECTOR_DIMS), np.zeros(VECTOR_DIMS)
+        liked[0] = disliked[1] = 1.0
+        rated_movies = [_rated(liked, 9.0)] * 5 + [_rated(disliked, 5.0)] * 5
+        model = fit_rating_model(rated_movies)
+        a, _ = predict_rating_with_model(model, rated_movies, liked, 50.0, _movie())
+        b, _ = predict_rating_with_model(model, rated_movies, disliked, 50.0, _movie())
+        assert a > 8 and b < 6
 
     def test_regression_prediction_never_leaves_1_to_10_range(self):
-        rated_movies = [(_vector(i), float(1 + i % 10)) for i in range(20)]
+        rated_movies = [_rated(_vector(i), float(1 + i % 10)) for i in range(20)]
         model = fit_rating_model(rated_movies)
         for seed in range(30):
             predicted, _ = predict_rating_with_model(
