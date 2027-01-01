@@ -22,19 +22,19 @@ This is the part of the project worth explaining carefully, since it's the main 
 
 ### Representing movies and taste as vectors
 
-Every movie is encoded into a fixed 114-dimension numeric vector (`app/recommendations/vectorize.py`): genres (19 dims, multi-hot), language (10 dims, one-hot), five numeric features (release year, runtime, vote count, popularity, TMDB rating — all normalized to roughly 0–1), and director/cast/keywords (16/32/32 dims), which use the *hashing trick* — each name or tag is hashed into one of a small fixed number of buckets, so new actors and keywords never require retraining or an ever-growing vocabulary.
+Every movie is encoded into a fixed-length numeric vector (`app/recommendations/vectorize.py`) made of six blocks: genres, keywords, era (release year, spread over nearby decades), cast, director and language. Cast, director and keywords use the *hashing trick* — each name or tag is hashed into one of 256 buckets, so new actors and keywords never require retraining or an ever-growing vocabulary.
 
-Raw dimension count doesn't equal actual influence on similarity: cast + keywords together are 64 of 114 dimensions and tend to have several non-zero entries each, so left uncorrected they'd quietly dominate more meaningful signals like genre or rating. A fixed per-dimension weight mask (numeric ×2, genre/keyword ×1, cast/director ×0.5) corrects that, and is applied identically everywhere a vector is built — real movies and the synthetic vector below alike — since two vectors are only comparable if they agree on what each dimension means.
+Each block is scaled to length 1 before its weight is applied (genres, keywords and era ×3; cast, director and language ×1). That makes the cosine similarity of two movies a plain weighted average of "how alike are the genres, the keywords, the era…". It also fixes a real bug found by offline testing: without it, every extra keyword made a movie's vector longer and its similarity to everything lower, and since famous movies have the most keywords, the best-known movies got the lowest Match %.
 
-A user's **taste vector** (`app/recommendations/taste.py`) is a weighted average of the vectors of every movie they've interacted with: ratings (weight scaled from -1 to +1 around a neutral 5.5, so a bad rating pulls the vector *away* from that movie, not just less toward it), favorites (full weight, a deliberate choice with no ambiguity), watched-but-unrated (a mild positive signal), watchlist (weaker still — interest without confirmation), and onboarding answers (encoded as a synthetic "movie" in the same vector space, at low weight, so real behavior can outweigh a one-time quiz answer). A movie that shows up under more than one signal — e.g. both rated and favorited — counts once, at whichever signal is strongest, so they can't double-count. The engine also detects "prestige sensitivity" empirically: a user whose actual favorites/high ratings skew toward widely-acclaimed films is treated as prestige-sensitive even if they never said so at onboarding, since behavior is stronger evidence than a single stated preference.
+A user's **taste vector** (`app/recommendations/taste.py`) is a weighted average of the vectors of every movie they've interacted with: ratings (weighted by how far above or below that person's usual rating they are, so a bad rating pulls the vector *away* from that movie, not just less toward it), favorites (full weight, a deliberate choice with no ambiguity), watched-but-unrated (a mild positive signal), watchlist (weaker still — interest without confirmation), and onboarding answers (encoded as a synthetic "movie" in the same vector space, at low weight, so real behavior can outweigh a one-time quiz answer). A movie that shows up under more than one signal — e.g. both rated and favorited — counts once, at whichever signal is strongest, so they can't double-count.
 
 ### Scoring: Match % and Predicted Rating
 
 These are two deliberately separate numbers (`app/recommendations/score.py`):
 
-- **Match %** is the cosine similarity between a user's taste vector and a movie's vector, rescaled so real scores spread meaningfully across 0–100. Raw cosine similarity in this 114-dimension space never gets close to its theoretical -1..1 range in either direction in practice (confirmed empirically — even a user's own favorite only scored ~0.79 against their own taste vector); a naive rescale of the full range would compress every real result into an indistinguishable, high-looking band, so the rescale bounds are calibrated to where real cosine values actually land.
-- **Predicted Rating** blends two things: a small per-user Ridge regression (`scikit-learn`, fit on that user's own rated movies once they have at least 5) and a "quality anchor" — the movie's own real-world reception (IMDb rating when OMDb has one, else TMDB's), Bayesian-averaged toward a neutral prior so a movie with few votes doesn't get taken at face value. The regression is deliberately regularized (`alpha=5.0`) because fitting an unregularized model to a handful of ratings against a 114-dimension space overfits badly. How much weight the personal model gets versus the quality anchor scales with how much *variance* is in the user's own ratings — someone who has only ever rated things 9 or 10 has given the model nothing to learn a real difference from, so their prediction leans more on the movie's actual reception; someone with a real spread of ratings gets a prediction that trusts their personal taste more.
-- New users with too little history get an honest, documented fallback (their own rating average, or a neutral baseline if they have none, nudged by Match % and blended with the quality anchor) rather than a model with nothing to learn from.
+- **Match %** is the cosine similarity between a user's taste vector and a movie's vector, plus 0.25 × the movie's worldwide rating, stretched onto 0–100. Similarity alone can't tell a great heist movie from a terrible one, and a rating alone isn't personal; together they beat either one.
+- **Predicted Rating** starts from the movie's worldwide rating (IMDb when OMDb has it, else TMDB, pulled toward a neutral prior when few people voted), adds how generous this user usually is compared with everyone else, and then adds a small per-user Ridge regression (`scikit-learn`, from 5 ratings on) that learns only what is left over: what this person likes more or less than the crowd does.
+- Users with fewer than 5 ratings get the same starting point, nudged by at most half a point by Match %, rather than a model with nothing to learn from.
 
 Match %/Predicted Rating on an individual movie page (`GET /movies/{id}/match`) is computed only when the user explicitly requests it — not automatically for every movie viewed.
 
@@ -46,11 +46,27 @@ The **For You** page (`app/recommendations/foryou.py`) is where personalized rec
 
 ### Why this design, not something fancier
 
-The engine deliberately avoids "ML for its own sake." Cosine similarity and a small regularized linear regression are enough to produce genuinely personalized results while staying fully explainable: every score can be decomposed into which genres matched, which actor or director overlaps with a favorite, and how much personal history backs the number. Because every real production function is reused (not reimplemented) by a standalone offline evaluation harness (`app/recommendations/evaluate.py`, run manually via `python -m app.recommendations.evaluate`), the design was validated with real leave-one-out testing against the live database rather than assumption — it's a small-sample, non-final result (the honest caveat the script itself documents), but it's real.
+The engine deliberately avoids "ML for its own sake." Cosine similarity and a small regularized linear regression are enough to produce genuinely personalized results while staying fully explainable: every score can be decomposed into which genres matched, which actor or director overlaps with a favorite, and how much personal history backs the number.
+
+### Offline evaluation
+
+There are no real users yet, so the engine was tested on public data: [MovieLens 32M](https://grouplens.org/datasets/movielens/32m/) ratings (F. M. Harper and J. A. Konstan, 2015, [doi:10.1145/2827872](https://doi.org/10.1145/2827872)) joined to TMDB/IMDb movie details. Each simulated user starts like a new Cinner user, with 5 favorites. Design choices were made on 3,000 users; the numbers below come from a single run on 3,000 different users.
+
+| | Previous engine | Sort by rating | Current engine |
+|---|---|---|---|
+| A liked movie lands in the top 8 of 50, others equally popular (chance = 16%) | 28% | 39% | **53%** |
+| Same, others picked at random | 18% | 79% | **86%** |
+| Top 8 of a simulated For You pool that the user is known to like | 9% | 28% | **33%** |
+| Ranks a liked movie above a disliked one (chance = 50%) | 52% | 67% | **68%** |
+| Predicted Rating error with 20 ratings (points out of 10, lower is better) | 1.40 | 1.48 | **1.27** |
+
+What this does not show: MovieLens users are not Cinner users, and a rating is not the same as enjoying a recommendation. Telling apart movies someone chose to watch is hard, and there the gain over plain rating is small. In the random test, simply sorting by vote count also scores 86%. MovieLens is licensed for research, not commercial use, so none of its data is in the app, and the weights above are hand-picked round numbers rather than values trained on it.
+
+A second harness (`app/recommendations/evaluate.py`, run with `python -m app.recommendations.evaluate`) runs leave-one-out tests against the app's own database, for when there are enough real accounts.
 
 ## Testing
 
-`backend/tests/` covers the recommendation engine's actual behavior, not just endpoint status codes: Match %/Predicted Rating math (bounds, cold-start users, low-variance rating histories that the model can't learn a difference from, extreme inputs), taste-vector construction (conflicting signals resolving to the stronger one, missing data handled without error), the movie vectorizer, and the franchise-diversification logic. Run with:
+`backend/tests/` covers the recommendation engine's actual behavior, not just endpoint status codes: Match %/Predicted Rating math (bounds, cold-start users, generous raters, extreme inputs), taste-vector construction (conflicting signals resolving to the stronger one, missing data handled without error), the movie vectorizer, and the franchise-diversification logic. Run with:
 
 ```bash
 cd backend
@@ -112,5 +128,5 @@ frontend/
 
 ## Known limitations
 
-- The offline evaluation harness's own honest results (see its docstring and output) show the recommendation engine currently loses on raw ranking accuracy to a simple "sort by TMDB/IMDb rating" baseline on the small real-account sample available — expected at this data scale, and left as-is rather than tuned against a sample too small to trust the tuning.
+- The engine has been validated on public MovieLens data, not yet on real Cinner users (see *Offline evaluation*).
 - No CI pipeline is set up; tests run locally via `pytest`.

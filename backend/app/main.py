@@ -271,7 +271,7 @@ async def calculate_match(tmdb_id: int, user: dict = Depends(get_current_user)):
         movie_vector = vectorize_movie(movie)
 
         taste_vector, rated_movies, profile = await gather_user_taste(conn, user["sub"])
-        match_pct = compute_match_percentage(taste_vector, movie_vector)
+        match_pct = compute_match_percentage(taste_vector, movie_vector, movie)
         predicted_rating, method = predict_rating(rated_movies, movie_vector, match_pct, movie)
 
         reference_movies = await get_reference_movies(conn, user["sub"])

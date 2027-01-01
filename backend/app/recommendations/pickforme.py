@@ -180,7 +180,7 @@ async def pick_movies(
         }
         if user_id and taste_vector is not None:
             vector = vectorize_movie(movie)
-            match_pct = compute_match_percentage(taste_vector, vector)
+            match_pct = compute_match_percentage(taste_vector, vector, movie)
             predicted_rating, _ = predict_rating_with_model(
                 model, rated_movies, vector, match_pct, movie
             )

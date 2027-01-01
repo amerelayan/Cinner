@@ -34,10 +34,8 @@ DEFAULT_GENRE_IDS = list(GENRE_NAME_TO_TMDB_ID.values())[:3]
 
 # "Highest Match" and "Rate Highly" are meant to be movies worth actually
 # watching, not just movies that share genre/cast/era patterns with your
-# taste — Match % alone can't tell a beloved classic from a widely-seen dud
-# that happens to overlap on paper, since TMDB rating is only 1 of 114
-# vector dimensions and gets drowned out by the ~64 hashed cast/keyword
-# dimensions. A hard floor keeps genuinely poorly-reviewed movies out of
+# taste. Match % already counts quality, but a very close match could still
+# outweigh a poor rating. A hard floor keeps genuinely poorly-reviewed movies out of
 # these two sections entirely, rather than just ranking them lower.
 HIGHEST_MATCH_MIN_RATING = 6.0
 HIGHEST_MATCH_MIN_VOTES = 200
@@ -64,7 +62,7 @@ def _empirical_release_date_ceiling(release_dates: list) -> str | None:
     what TMDB's own popularity-sorted /discover otherwise tends to surface,
     regardless of what a person's actual history looks like. This is a real
     filter on which movies are even considered, not just one diluted number
-    inside the 114-dimension taste vector."""
+    inside the taste vector."""
     years = sorted(d.year for d in release_dates if d)
     if len(years) < MIN_ENGAGED_FOR_EMPIRICAL_ERA:
         return None
@@ -120,7 +118,7 @@ async def _score_pool(
     for row in rows:
         movie = dict(row)
         vector = vectorize_movie(movie)
-        match_pct = compute_match_percentage(taste_vector, vector)
+        match_pct = compute_match_percentage(taste_vector, vector, movie)
         predicted_rating, _ = predict_rating_with_model(model, rated_movies, vector, match_pct, movie)
         scored.append(
             {

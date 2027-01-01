@@ -2,8 +2,8 @@ import numpy as np
 
 from app.recommendations.taste import (
     _build_taste_vector,
-    _has_prestige_affinity,
     _rating_weight,
+    _usual_rating,
     FAVORITE_WEIGHT,
     WATCHED_WEIGHT,
     WATCHLIST_WEIGHT,
@@ -17,30 +17,15 @@ def _vector(seed: int) -> np.ndarray:
 
 
 class TestRatingWeight:
-    def test_neutral_rating_is_near_zero(self):
-        assert abs(_rating_weight(5.5)) < 0.01
-
     def test_bad_rating_is_negative(self):
         assert _rating_weight(1.0) < 0
 
     def test_great_rating_is_positive(self):
         assert _rating_weight(10.0) > 0
 
-
-class TestPrestigeAffinity:
-    def test_too_few_engaged_movies_never_qualifies(self):
-        assert _has_prestige_affinity([9.0, 9.0]) is False
-
-    def test_below_threshold_does_not_qualify(self):
-        assert _has_prestige_affinity([7.0, 7.5, 7.2]) is False
-
-    def test_at_or_above_threshold_qualifies(self):
-        assert _has_prestige_affinity([8.0, 7.9, 8.5]) is True
-
-    def test_ordinary_mix_of_decent_and_great_does_not_trigger_it(self):
-        # Guards against the threshold being so low that a normal taste
-        # profile gets mislabeled as prestige-sensitive.
-        assert _has_prestige_affinity([6.5, 7.0, 7.5, 6.8]) is False
+    def test_the_same_rating_means_more_from_a_harsher_rater(self):
+        harsh, generous = _usual_rating([4.0, 5.0, 5.0, 6.0]), _usual_rating([9.0, 9.0, 10.0, 9.0])
+        assert _rating_weight(7.5, harsh) > 0 > _rating_weight(7.5, generous)
 
 
 class TestBuildTasteVector:

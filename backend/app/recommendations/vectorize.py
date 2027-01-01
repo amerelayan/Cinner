@@ -1,31 +1,30 @@
-"""Turns a movie's metadata into a fixed-length numeric feature vector.
+"""Turns a movie's metadata into a fixed-length numeric feature vector, so any
+two movies can be compared directly with cosine similarity.
 
-Every movie is represented the same way regardless of how much data TMDB has
-for it, so any two movies' vectors can be compared directly (e.g. via cosine
-similarity, added in a later step) to answer "how alike are these two movies".
+A movie is described by six independent "blocks":
 
-Vector layout (114 dimensions total):
-    genres      19 dims  - multi-hot over TMDB's 19 canonical genres           (weight 1.0)
-    language    10 dims  - one-hot over a fixed set of common languages,
-                           plus "other"                                        (weight 1.0)
-    numeric      5 dims  - release year, runtime, vote count, popularity,
-                           TMDB rating (all normalized to roughly 0-1)          (weight 2.0)
-    director    16 dims  - hashed                                              (weight 0.5)
-    cast        32 dims  - hashed                                              (weight 0.5)
-    keywords    32 dims  - hashed                                              (weight 1.0)
+    genres      19 dims  - multi-hot over TMDB's 19 canonical genres   (weight 3)
+    keywords   256 dims  - hashed thematic tags                        (weight 3)
+    era         11 dims  - release year, spread over nearby decades    (weight 3)
+    cast       256 dims  - hashed                                      (weight 1)
+    director   256 dims  - hashed                                      (weight 1)
+    language    10 dims  - one-hot over common languages, plus "other" (weight 1)
 
-Raw dimension count isn't the same as actual influence on cosine similarity —
-cast and keywords together are 64 of 114 dimensions and tend to have several
-non-zero entries each, while numeric is just 5 single values, so without
-correction cast/keyword overlap quietly dominates more meaningful signals
-like genre or rating. DIMENSION_WEIGHTS corrects this explicitly rather than
-leaving it as an accident of the encoding scheme.
+Each block is scaled to length 1 BEFORE its weight is applied. That step is
+the important one. Without it, a movie with 25 keywords has a far longer
+keyword block than a movie with 3, which shrinks its cosine similarity to
+everything else. Famous movies have the most keywords, so an earlier version
+of this file quietly gave its lowest Match % to the best-known movies. With
+unit-length blocks, the similarity of two movies is simply the weighted
+average of six easy-to-read similarities (how alike are the genres, the
+keywords, the era, ...), however much metadata either movie has.
+
+How good or how popular a movie is does NOT belong in this vector: it says
+nothing about what the movie is like. score.py adds quality separately.
 
 Cast, director, and keywords use the "hashing trick": each name/tag is mapped
-into one of a small fixed number of buckets via a hash function, rather than
-built from a real vocabulary. New actors and keywords appear constantly, and a
-fixed one-hot vocabulary would either need retraining or silently ignore
-anything it hadn't seen before — hashing sidesteps that entirely.
+into one of a fixed number of buckets, so new actors and keywords never need a
+vocabulary or retraining. 256 buckets keeps accidental collisions rare.
 """
 
 import hashlib
@@ -37,53 +36,29 @@ from app.tmdb import VALID_GENRES
 LANGUAGES = ["en", "ko", "ja", "fr", "es", "hi", "zh", "de", "it"]
 LANGUAGE_DIMS = len(LANGUAGES) + 1  # + one "other" bucket
 
-DIRECTOR_DIMS = 16
-CAST_DIMS = 32
-KEYWORD_DIMS = 32
-NUMERIC_DIMS = 5
+DIRECTOR_DIMS = 256
+CAST_DIMS = 256
+KEYWORD_DIMS = 256
+
+# One slot per decade. A release year lights up the closest decades most and
+# fades with distance, so 1999 and 2001 look alike while 1960 and 2020 do not.
+ERA_CENTERS = np.arange(1925, 2035, 10)
+ERA_WIDTH_YEARS = 10.0
+ERA_DIMS = len(ERA_CENTERS)
+
+# Round numbers on purpose, not fitted ones: what a movie is about counts three
+# times as much as who made it. In offline tests, several other reasonable
+# weightings performed about the same.
+GENRE_WEIGHT = 3.0
+LANGUAGE_WEIGHT = 1.0
+ERA_WEIGHT = 3.0
+DIRECTOR_WEIGHT = 1.0
+CAST_WEIGHT = 1.0
+KEYWORD_WEIGHT = 3.0
 
 VECTOR_DIMS = (
-    len(VALID_GENRES) + LANGUAGE_DIMS + NUMERIC_DIMS + DIRECTOR_DIMS + CAST_DIMS + KEYWORD_DIMS
+    len(VALID_GENRES) + LANGUAGE_DIMS + ERA_DIMS + DIRECTOR_DIMS + CAST_DIMS + KEYWORD_DIMS
 )
-
-MIN_YEAR = 1920
-MAX_YEAR = 2030
-MAX_RUNTIME_MINUTES = 240
-MAX_VOTE_COUNT = 50_000
-MAX_POPULARITY = 500
-
-# Raw dimension COUNT doesn't equal actual influence on cosine similarity —
-# cast and keywords together are 64 of 114 dimensions and tend to have
-# several non-zero entries each (5 cast members, many keywords), while the
-# numeric block is just 5 single values, so cast/keyword overlap was quietly
-# dominating match scores over more meaningful signals like genre or rating.
-# These multipliers correct that directly: numeric counts for more, cast and
-# director for less. Applied to the whole 114-dim vector as one weight mask,
-# used identically for both real movie vectors (vectorize_movie) and the
-# synthetic onboarding-preference vector (taste.py's _encode_preferences) —
-# they have to share the same per-dimension scale or cosine similarity
-# between a taste vector and a movie vector stops being meaningful.
-GENRE_WEIGHT = 1.0
-LANGUAGE_WEIGHT = 1.0
-NUMERIC_WEIGHT = 2.0
-DIRECTOR_WEIGHT = 0.5
-CAST_WEIGHT = 0.5
-KEYWORD_WEIGHT = 1.0
-
-DIMENSION_WEIGHTS = np.concatenate(
-    [
-        np.full(len(VALID_GENRES), GENRE_WEIGHT),
-        np.full(LANGUAGE_DIMS, LANGUAGE_WEIGHT),
-        np.full(NUMERIC_DIMS, NUMERIC_WEIGHT),
-        np.full(DIRECTOR_DIMS, DIRECTOR_WEIGHT),
-        np.full(CAST_DIMS, CAST_WEIGHT),
-        np.full(KEYWORD_DIMS, KEYWORD_WEIGHT),
-    ]
-)
-
-
-def _clamp01(value: float) -> float:
-    return max(0.0, min(1.0, value))
 
 
 def _hash_bucket_and_sign(token: str, dims: int) -> tuple[int, float]:
@@ -124,40 +99,54 @@ def _encode_language(language: str | None) -> np.ndarray:
     return vector
 
 
-def _encode_numeric(movie: dict) -> np.ndarray:
-    release_date = movie.get("release_date")
-    year = release_date.year if release_date else MIN_YEAR
+def _encode_era(year: float | None) -> np.ndarray:
+    if year is None:
+        return np.zeros(ERA_DIMS)
+    return np.exp(-(((year - ERA_CENTERS) / ERA_WIDTH_YEARS) ** 2))
 
-    year_norm = _clamp01((year - MIN_YEAR) / (MAX_YEAR - MIN_YEAR))
-    runtime_norm = _clamp01((movie.get("runtime_minutes") or 0) / MAX_RUNTIME_MINUTES)
-    vote_count_norm = _clamp01(
-        np.log1p(movie.get("vote_count") or 0) / np.log1p(MAX_VOTE_COUNT)
-    )
-    popularity_norm = _clamp01(
-        np.log1p(movie.get("popularity") or 0) / np.log1p(MAX_POPULARITY)
-    )
-    rating_norm = _clamp01(float(movie.get("tmdb_rating") or 0) / 10)
 
-    return np.array([year_norm, runtime_norm, vote_count_norm, popularity_norm, rating_norm])
+def _weighted_block(block: np.ndarray, weight: float) -> np.ndarray:
+    """Scales a block to length 1, then applies its weight. The square root is
+    there because a dot product multiplies the weight in twice, once from each
+    vector, so each block ends up counting exactly `weight`."""
+    length = np.linalg.norm(block)
+    return block * (np.sqrt(weight) / length) if length > 0 else block
+
+
+def combine_blocks(
+    genres: list[str] | None = None,
+    language: np.ndarray | None = None,
+    year: float | None = None,
+    director: list[str] | None = None,
+    cast: list[str] | None = None,
+    keywords: list[str] | None = None,
+) -> np.ndarray:
+    """Assembles the full vector. Shared by real movies and by the synthetic
+    onboarding-preference vector (taste.py), so both are on the same scale."""
+    return np.concatenate(
+        [
+            _weighted_block(_encode_genres(genres), GENRE_WEIGHT),
+            _weighted_block(np.zeros(LANGUAGE_DIMS) if language is None else language, LANGUAGE_WEIGHT),
+            _weighted_block(_encode_era(year), ERA_WEIGHT),
+            _weighted_block(_hashed_encode(director or [], DIRECTOR_DIMS), DIRECTOR_WEIGHT),
+            _weighted_block(_hashed_encode(cast or [], CAST_DIMS), CAST_WEIGHT),
+            _weighted_block(_hashed_encode(keywords or [], KEYWORD_DIMS), KEYWORD_WEIGHT),
+        ]
+    )
 
 
 def vectorize_movie(movie: dict) -> np.ndarray:
     """Build a movie's feature vector.
 
     `movie` should have the same shape as a row from the `movies` table:
-    genres, main_cast, director, language, release_date, runtime_minutes,
-    vote_count, popularity, tmdb_rating, keywords.
+    genres, main_cast, director, language, release_date, keywords.
     """
-    director = [movie["director"]] if movie.get("director") else []
-
-    raw = np.concatenate(
-        [
-            _encode_genres(movie.get("genres")),
-            _encode_language(movie.get("language")),
-            _encode_numeric(movie),
-            _hashed_encode(director, DIRECTOR_DIMS),
-            _hashed_encode(movie.get("main_cast") or [], CAST_DIMS),
-            _hashed_encode(movie.get("keywords") or [], KEYWORD_DIMS),
-        ]
+    release_date = movie.get("release_date")
+    return combine_blocks(
+        genres=movie.get("genres"),
+        language=_encode_language(movie.get("language")),
+        year=release_date.year if release_date else None,
+        director=[movie["director"]] if movie.get("director") else [],
+        cast=movie.get("main_cast"),
+        keywords=movie.get("keywords"),
     )
-    return raw * DIMENSION_WEIGHTS
