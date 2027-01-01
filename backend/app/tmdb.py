@@ -1,10 +1,18 @@
 import asyncio
 import datetime
+import logging
 import os
 
+import asyncpg
 import httpx
 
-from app.omdb import fetch_ratings as fetch_omdb_ratings
+from app.omdb import fetch_ratings_or_empty
+
+logger = logging.getLogger(__name__)
+
+# Opening a movie page saves the movie, up to this table size. Supabase's free
+# plan includes 500 MB, and going over it makes the whole database read-only.
+MAX_MOVIES_TABLE_BYTES = 150 * 1024 * 1024
 
 TMDB_ACCESS_TOKEN = os.environ.get("TMDB_ACCESS_TOKEN")
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
@@ -256,23 +264,18 @@ async def fetch_movie_basic(tmdb_id: int) -> dict:
     }
 
 
-async def ensure_movie_cached(conn, tmdb_id: int) -> None:
-    exists = await conn.fetchval("SELECT 1 FROM public.movies WHERE id = $1", tmdb_id)
-    if exists:
-        return
+_INSERT_MOVIE_SQL = """
+    INSERT INTO public.movies
+        (id, title, release_date, poster_path, synopsis, director, genres, main_cast, language,
+         runtime_minutes, keywords, vote_count, popularity, tmdb_rating, imdb_id, imdb_rating,
+         rotten_tomatoes_rating, collection_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+    ON CONFLICT (id) DO NOTHING
+"""
 
-    movie = await fetch_movie_details(tmdb_id)
-    ratings = await fetch_omdb_ratings(movie["imdb_id"])
 
-    await conn.execute(
-        """
-        INSERT INTO public.movies
-            (id, title, release_date, poster_path, synopsis, director, genres, main_cast, language,
-             runtime_minutes, keywords, vote_count, popularity, tmdb_rating, imdb_id, imdb_rating,
-             rotten_tomatoes_rating, collection_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-        ON CONFLICT (id) DO NOTHING
-        """,
+def _movie_row(movie: dict, ratings: dict) -> tuple:
+    return (
         movie["id"],
         movie["title"],
         movie["release_date"],
@@ -292,6 +295,19 @@ async def ensure_movie_cached(conn, tmdb_id: int) -> None:
         ratings["rotten_tomatoes_rating"],
         movie["collection_id"],
     )
+
+
+async def save_movie(conn, movie: dict, ratings: dict) -> None:
+    await conn.execute(_INSERT_MOVIE_SQL, *_movie_row(movie, ratings))
+
+
+async def ensure_movie_cached(conn, tmdb_id: int) -> None:
+    exists = await conn.fetchval("SELECT 1 FROM public.movies WHERE id = $1", tmdb_id)
+    if exists:
+        return
+
+    movie = await fetch_movie_details(tmdb_id)
+    await save_movie(conn, movie, await fetch_ratings_or_empty(movie["imdb_id"]))
 
 
 async def ensure_movies_cached_bulk(pool, tmdb_ids: list[int]) -> None:
@@ -326,45 +342,57 @@ async def ensure_movies_cached_bulk(pool, tmdb_ids: list[int]) -> None:
     if not movies:
         return
 
-    ratings_results = await asyncio.gather(
-        *(fetch_omdb_ratings(movie["imdb_id"]) for movie in movies), return_exceptions=True
+    ratings_list = await asyncio.gather(
+        *(fetch_ratings_or_empty(movie["imdb_id"]) for movie in movies)
     )
-    empty_ratings = {"imdb_rating": None, "rotten_tomatoes_rating": None}
-    ratings_list = [
-        r if not isinstance(r, BaseException) else empty_ratings for r in ratings_results
-    ]
 
     async with pool.acquire() as conn:
         await conn.executemany(
-            """
-            INSERT INTO public.movies
-                (id, title, release_date, poster_path, synopsis, director, genres, main_cast, language,
-                 runtime_minutes, keywords, vote_count, popularity, tmdb_rating, imdb_id, imdb_rating,
-                 rotten_tomatoes_rating, collection_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-            ON CONFLICT (id) DO NOTHING
-            """,
-            [
-                (
-                    movie["id"],
-                    movie["title"],
-                    movie["release_date"],
-                    movie["poster_path"],
-                    movie["synopsis"],
-                    movie["director"],
-                    movie["genres"],
-                    movie["main_cast"],
-                    movie["language"],
-                    movie["runtime_minutes"],
-                    movie["keywords"],
-                    movie["vote_count"],
-                    movie["popularity"],
-                    movie["tmdb_rating"],
-                    movie["imdb_id"],
-                    ratings["imdb_rating"],
-                    ratings["rotten_tomatoes_rating"],
-                    movie["collection_id"],
-                )
-                for movie, ratings in zip(movies, ratings_list)
-            ],
+            _INSERT_MOVIE_SQL,
+            [_movie_row(movie, ratings) for movie, ratings in zip(movies, ratings_list)],
         )
+
+
+async def refill_missing_ratings(conn, movies: list[dict]) -> None:
+    """Looks up ratings for saved movies that have no IMDb score, for example
+    because OMDb was over its limit when they were saved. Updates both the
+    database and the given dicts, which need `imdb_id` and the two ratings.
+
+    Safe to call on every view: app.omdb remembers answers and pauses after
+    errors, so this does not turn into a request per view."""
+    missing = [m for m in movies if m["imdb_rating"] is None and m["imdb_id"]]
+    found = await asyncio.gather(*(fetch_ratings_or_empty(m["imdb_id"]) for m in missing))
+    for movie, ratings in zip(missing, found):
+        new = {key: value for key, value in ratings.items() if value is not None}
+        if not new or all(movie[key] == value for key, value in new.items()):
+            continue
+        movie.update(new)
+        try:
+            await conn.execute(
+                """
+                UPDATE public.movies
+                SET imdb_rating = COALESCE($2, imdb_rating),
+                    rotten_tomatoes_rating = COALESCE($3, rotten_tomatoes_rating)
+                WHERE imdb_id = $1
+                """,
+                movie["imdb_id"],
+                ratings["imdb_rating"],
+                ratings["rotten_tomatoes_rating"],
+            )
+        except asyncpg.PostgresError:
+            logger.exception("Could not save refilled ratings")
+
+
+async def save_viewed_movie(conn, movie: dict, ratings: dict) -> bool:
+    """Saves a movie because someone opened its page. Visitors don't need an
+    account for that, so it stops once the table reaches a fixed size, and a
+    failure is only logged. Returns whether the movie was saved."""
+    try:
+        size = await conn.fetchval("SELECT pg_total_relation_size('public.movies')")
+        if size >= MAX_MOVIES_TABLE_BYTES:
+            return False
+        await save_movie(conn, movie, ratings)
+        return True
+    except asyncpg.PostgresError:
+        logger.exception("Could not save viewed movie")
+        return False

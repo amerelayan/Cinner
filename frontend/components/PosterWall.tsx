@@ -10,6 +10,7 @@ type FeaturedMovie = {
   release_date: string | null;
   poster_path: string | null;
   imdb_rating: number | null;
+  tmdb_rating?: number | null;
   watched: boolean;
   in_watchlist: boolean;
 };
@@ -175,6 +176,8 @@ export default function PosterWall({
                       {" · "}
                       {movie.imdb_rating ? (
                         <span className="text-accent">★ {movie.imdb_rating.toFixed(1)}</span>
+                      ) : movie.tmdb_rating ? (
+                        <span className="text-accent">TMDB {movie.tmdb_rating.toFixed(1)}</span>
                       ) : (
                         "—"
                       )}

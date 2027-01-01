@@ -15,6 +15,7 @@ type FeaturedMovie = {
   release_date: string | null;
   poster_path: string | null;
   imdb_rating: number | null;
+  tmdb_rating?: number | null;
   watched: boolean;
   in_watchlist: boolean;
 };

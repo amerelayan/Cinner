@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
-import RatingBadge from "@/components/RatingBadge";
+import RatingBadge, { AudienceRatingBadge } from "@/components/RatingBadge";
 import TrackButton from "@/components/TrackButton";
 import StarRating from "@/components/StarRating";
 import LoadingSpinner from "@/components/LoadingSpinner";
@@ -22,6 +22,7 @@ type MovieDetail = {
   language: string | null;
   runtime_minutes: number | null;
   imdb_rating: number | null;
+  tmdb_rating?: number | null;
   rotten_tomatoes_rating: number | null;
   cinner_average_rating: number | null;
   cinner_ratings_count: number;
@@ -231,7 +232,7 @@ export default function MovieDetailPage() {
           </p>
 
           <div className="mt-5 flex flex-wrap gap-3">
-            <RatingBadge source="imdb" value={movie.imdb_rating} suffix="/10" />
+            <AudienceRatingBadge imdb={movie.imdb_rating} tmdb={movie.tmdb_rating} />
             <RatingBadge source="rt" value={movie.rotten_tomatoes_rating} suffix="%" />
             <RatingBadge
               source="cinner"
