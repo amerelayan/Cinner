@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
-import RatingBadge from "@/components/RatingBadge";
+import RatingBadge, { AudienceRatingBadge } from "@/components/RatingBadge";
 import TrackButton from "@/components/TrackButton";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { useAuthPrompt } from "@/components/AuthPrompt";
@@ -20,6 +20,7 @@ type Movie = {
   main_cast: string[] | null;
   runtime_minutes: number | null;
   imdb_rating: number | null;
+  tmdb_rating?: number | null;
   rotten_tomatoes_rating: number | null;
   match_pct: number | null;
   predicted_rating: number | null;
@@ -403,7 +404,7 @@ export default function PickForMePage() {
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-2.5">
-                  <RatingBadge source="imdb" value={current.imdb_rating} suffix="/10" />
+                  <AudienceRatingBadge imdb={current.imdb_rating} tmdb={current.tmdb_rating} />
                   <RatingBadge source="rt" value={current.rotten_tomatoes_rating} suffix="%" />
                 </div>
 

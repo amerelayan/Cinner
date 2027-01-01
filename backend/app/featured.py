@@ -1,8 +1,11 @@
 import asyncio
+import logging
 import random
+import time
 
-from app.omdb import fetch_ratings as fetch_omdb_ratings
-from app.tmdb import fetch_movie_basic
+from app.tmdb import ensure_movies_cached_bulk, fetch_movie_basic, refill_missing_ratings
+
+logger = logging.getLogger(__name__)
 
 # A curated pool of ~100 iconic, widely-recognizable movies spanning multiple decades
 # and genres, used to populate the homepage's floating poster wall. IDs verified
@@ -22,7 +25,13 @@ FEATURED_MOVIE_IDS = [
 ]
 
 _pool_cache: list[dict] | None = None
+# Kept so the running task is not garbage-collected.
+_enrich_task: asyncio.Task | None = None
+_enriched_at = 0.0
 _pool_lock = asyncio.Lock()
+
+# How often to look again for IMDb ratings that were unavailable earlier.
+ENRICH_RETRY_SECONDS = 3600
 
 # Below this, a fetch attempt is treated as failed rather than cached — a
 # transient TMDB error (rate limit, network blip) hitting most of the ~100
@@ -32,16 +41,16 @@ _pool_lock = asyncio.Lock()
 MIN_VIABLE_POOL_SIZE = 20
 
 
-async def get_featured_pool() -> list[dict]:
+async def get_featured_pool(db_pool) -> list[dict]:
     """Fetch (once) and cache in-memory the display info for the featured pool.
 
     This is a static, hand-curated list of classics that essentially never changes,
-    so a simple process-lifetime in-memory cache avoids repeated TMDB calls without
-    needing a database table or any persistence for what is purely homepage
-    decoration data.
+    so a simple process-lifetime in-memory cache avoids repeated TMDB calls. IMDb
+    ratings come from the movies table, see _enrich_with_imdb_ratings.
     """
     global _pool_cache
     if _pool_cache is not None:
+        _start_enriching_if_needed(db_pool)
         return _pool_cache
 
     async with _pool_lock:
@@ -59,33 +68,52 @@ async def get_featured_pool() -> list[dict]:
         if len(movies) < MIN_VIABLE_POOL_SIZE:
             return movies
 
-        # Real IMDb rating is nice to have but isn't worth blocking the very
-        # first homepage visit on: fetching it for the whole ~100-movie pool
-        # up front (an earlier version of this code did exactly that) added
-        # another ~100 concurrent OMDb calls in *sequence* after the TMDB
-        # fetch above, turning what should be one ~2-3s wait into ~12s —
-        # exactly the delay a visitor would see before any poster appears.
-        # TMDB's own rating is used immediately as a safe placeholder, and
-        # a background task swaps in the real IMDb rating shortly after,
-        # mutating these same cached dicts in place — so nobody's homepage
-        # load is ever gated on OMDb, only its first render is briefly less
-        # precise.
+        # The homepage never waits for ratings. TMDB's own rating is shown
+        # first, and a background task fills in the IMDb ones by updating
+        # these same dicts in place.
         for movie in movies:
-            movie["imdb_rating"] = movie["tmdb_rating"]
+            movie["imdb_rating"] = None
 
         _pool_cache = movies
-        asyncio.create_task(_enrich_with_imdb_ratings(movies))
+        _start_enriching_if_needed(db_pool)
         return _pool_cache
 
 
-async def _enrich_with_imdb_ratings(movies: list[dict]) -> None:
-    ratings_results = await asyncio.gather(
-        *(fetch_omdb_ratings(movie["imdb_id"]) for movie in movies), return_exceptions=True
-    )
-    for movie, ratings in zip(movies, ratings_results):
-        imdb_rating = None if isinstance(ratings, BaseException) else ratings["imdb_rating"]
-        if imdb_rating is not None:
-            movie["imdb_rating"] = imdb_rating
+def _start_enriching_if_needed(db_pool) -> None:
+    global _enrich_task, _enriched_at
+    if all(movie["imdb_rating"] is not None for movie in _pool_cache):
+        return
+    if _enrich_task is not None and time.monotonic() - _enriched_at < ENRICH_RETRY_SECONDS:
+        return
+    _enriched_at = time.monotonic()
+    _enrich_task = asyncio.create_task(_enrich_with_imdb_ratings(db_pool, _pool_cache))
+
+
+async def _enrich_with_imdb_ratings(db_pool, movies: list[dict]) -> None:
+    """Reads the ratings from our own database. Only movies not saved yet, or
+    saved without a rating, cost an OMDb request, so a server restart doesn't
+    spend ~100 of the day's requests again."""
+    try:
+        ids = [movie["tmdb_id"] for movie in movies]
+        await ensure_movies_cached_bulk(db_pool, ids)
+        async with db_pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id, imdb_id, imdb_rating, rotten_tomatoes_rating
+                FROM public.movies WHERE id = ANY($1::int[])
+                """,
+                ids,
+            )
+            saved = [dict(row) for row in rows]
+            await refill_missing_ratings(conn, saved)
+    except Exception:
+        logger.exception("Could not load IMDb ratings for the homepage")
+        return
+
+    ratings = {row["id"]: row["imdb_rating"] for row in saved}
+    for movie in movies:
+        rating = ratings.get(movie["tmdb_id"])
+        movie["imdb_rating"] = float(rating) if rating is not None else None
 
 
 def pick_random_featured(pool: list[dict], count: int) -> list[dict]:

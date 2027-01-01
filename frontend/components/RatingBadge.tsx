@@ -1,7 +1,8 @@
-type Source = "imdb" | "rt" | "cinner";
+type Source = "imdb" | "tmdb" | "rt" | "cinner";
 
 const CONFIG: Record<Source, { label: string; color: string; bg: string }> = {
   imdb: { label: "IMDb", color: "#0a0908", bg: "#f5c518" },
+  tmdb: { label: "TMDB", color: "#0d253f", bg: "#01b4e4" },
   rt: { label: "RT", color: "#ffffff", bg: "#fa320a" },
   cinner: { label: "Cinner", color: "#ffffff", bg: "var(--accent)" },
 };
@@ -16,7 +17,7 @@ function SourceIcon({ source }: { source: Source }) {
       </svg>
     );
   }
-  if (source === "imdb") {
+  if (source === "imdb" || source === "tmdb") {
     return (
       <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none">
         <path
@@ -41,6 +42,14 @@ function FilmReelIconInline() {
       <circle cx="7" cy="12.5" r="2.6" fill="currentColor" />
     </svg>
   );
+}
+
+// The IMDb score, or TMDB's own score under its own name when IMDb's is missing.
+export function AudienceRatingBadge({ imdb, tmdb }: { imdb: number | null; tmdb?: number | null }) {
+  if (imdb === null && tmdb) {
+    return <RatingBadge source="tmdb" value={tmdb.toFixed(1)} suffix="/10" />;
+  }
+  return <RatingBadge source="imdb" value={imdb} suffix="/10" />;
 }
 
 export default function RatingBadge({

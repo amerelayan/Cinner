@@ -16,7 +16,7 @@ from app.auth import get_current_user, get_optional_user
 from app.db import create_db_pool
 from app.featured import get_featured_pool, pick_random_featured
 from app.movie_lists import get_popular_movies, get_top_rated_movies, get_trending_movies
-from app.omdb import fetch_ratings as fetch_omdb_ratings
+from app.omdb import fetch_ratings_or_empty
 from app.recommendations.foryou import build_for_you
 from app.recommendations.pickforme import pick_movies
 from app.recommendations.score import compute_match_percentage, explain_match, predict_rating
@@ -28,6 +28,8 @@ from app.tmdb import (
     MovieNotFoundError,
     ensure_movie_cached,
     fetch_movie_details,
+    refill_missing_ratings,
+    save_viewed_movie,
     search_movies,
 )
 
@@ -112,7 +114,7 @@ async def tmdb_health():
 
 @app.get("/movies/featured")
 async def movies_featured(count: int = 22, user: dict | None = Depends(get_optional_user)):
-    pool = await get_featured_pool()
+    pool = await get_featured_pool(app.state.pool)
     picked = pick_random_featured(pool, count)
     return {"movies": await _attach_tracking_flags(picked, user)}
 
@@ -185,7 +187,7 @@ async def get_movie(tmdb_id: int, user: dict | None = Depends(get_optional_user)
             """
             SELECT id AS tmdb_id, title, release_date, poster_path, synopsis, director,
                    genres, main_cast, language, runtime_minutes,
-                   imdb_rating, rotten_tomatoes_rating
+                   imdb_id, tmdb_rating, imdb_rating, rotten_tomatoes_rating
             FROM public.movies WHERE id = $1
             """,
             tmdb_id,
@@ -199,9 +201,9 @@ async def get_movie(tmdb_id: int, user: dict | None = Depends(get_optional_user)
             except (httpx.HTTPStatusError, httpx.RequestError):
                 raise HTTPException(status_code=502, detail="TMDB is currently unavailable")
 
-            ratings = await fetch_omdb_ratings(details["imdb_id"])
-
-            return {
+            ratings = await fetch_ratings_or_empty(details["imdb_id"])
+            saved = await save_viewed_movie(conn, details, ratings)
+            movie = {
                 "tmdb_id": details["id"],
                 "title": details["title"],
                 "release_date": details["release_date"],
@@ -212,16 +214,15 @@ async def get_movie(tmdb_id: int, user: dict | None = Depends(get_optional_user)
                 "main_cast": details["main_cast"],
                 "language": details["language"],
                 "runtime_minutes": details["runtime_minutes"],
+                "tmdb_rating": details["tmdb_rating"],
                 "imdb_rating": ratings["imdb_rating"],
                 "rotten_tomatoes_rating": ratings["rotten_tomatoes_rating"],
-                "cinner_average_rating": None,
-                "cinner_ratings_count": 0,
-                "your_rating": None,
-                "watched": False,
-                "in_watchlist": False,
             }
-
-        movie = dict(row)
+        else:
+            saved = True
+            movie = dict(row)
+            await refill_missing_ratings(conn, [movie])
+            del movie["imdb_id"]
 
         # A user_id of NULL never matches a row's user_id, so this one query works
         # correctly for both logged-in and anonymous requests without branching.
@@ -248,7 +249,7 @@ async def get_movie(tmdb_id: int, user: dict | None = Depends(get_optional_user)
         movie["watched"] = extra["watched"]
         movie["in_watchlist"] = extra["in_watchlist"]
 
-        if user:
+        if user and saved:
             await _log_event(conn, user["sub"], "movie_opened", movie_id=tmdb_id)
 
         return movie

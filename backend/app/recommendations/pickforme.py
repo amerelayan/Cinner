@@ -22,7 +22,12 @@ from app.recommendations.score import (
 )
 from app.recommendations.taste import gather_user_taste
 from app.recommendations.vectorize import vectorize_movie
-from app.tmdb import GENRE_NAME_TO_TMDB_ID, ensure_movies_cached_bulk, fetch_discover_by_genres
+from app.tmdb import (
+    GENRE_NAME_TO_TMDB_ID,
+    ensure_movies_cached_bulk,
+    fetch_discover_by_genres,
+    refill_missing_ratings,
+)
 
 BATCH_SIZE = 5
 
@@ -144,7 +149,7 @@ async def pick_movies(
             """
             SELECT id, title, release_date, poster_path, synopsis, director, genres,
                    main_cast, language, runtime_minutes, vote_count, popularity,
-                   tmdb_rating, imdb_rating, rotten_tomatoes_rating, collection_id, keywords
+                   tmdb_rating, imdb_rating, rotten_tomatoes_rating, collection_id, keywords, imdb_id
             FROM public.movies WHERE id = ANY($1::int[])
             """,
             candidate_ids,
@@ -160,6 +165,8 @@ async def pick_movies(
         m for m in ordered_movies if _passes_runtime(m, runtime_gte, runtime_lte)
     ]
     picked_movies = diversify(ordered_movies, BATCH_SIZE)
+    async with pool.acquire() as conn:
+        await refill_missing_ratings(conn, picked_movies)
 
     results = []
     for movie in picked_movies:
@@ -173,7 +180,8 @@ async def pick_movies(
             "genres": movie["genres"],
             "main_cast": movie["main_cast"],
             "runtime_minutes": movie["runtime_minutes"],
-            "imdb_rating": movie["imdb_rating"] or movie["tmdb_rating"],
+            "imdb_rating": movie["imdb_rating"],
+            "tmdb_rating": movie["tmdb_rating"],
             "rotten_tomatoes_rating": movie["rotten_tomatoes_rating"],
             "match_pct": None,
             "predicted_rating": None,
