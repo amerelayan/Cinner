@@ -12,10 +12,10 @@ Next.js (React, App Router)  →  FastAPI (Python)  →  Supabase Postgres
 
 - **Frontend** — Next.js/React, TypeScript, Tailwind CSS. Talks to the backend only over HTTP; it never touches the database or third-party APIs directly.
 - **Backend** — FastAPI. Owns all application logic: auth verification, the recommendation engine, and every read/write to Postgres. A single pooled `asyncpg` connection pool (`asyncpg.create_pool`, sized 1–10) is created once at startup and reused across requests — opening a fresh connection per request was an early, measured latency problem (multi-second overhead on every call to the remote Supabase instance), fixed by pooling.
+- **Where to watch** — `GET /movies/{id}/watch-providers?country=IL` returns JustWatch's streaming/rent/buy availability via TMDB, cached in memory for an hour and never stored. TMDB's terms require crediting JustWatch wherever it's shown. The default country comes from Vercel's IP country header (`frontend/app/api/country`), falling back to the browser's language.
 - **Database** — Supabase-hosted Postgres. Tables of note: `profiles`, `movies` (a local cache of TMDB/OMDb data), `ratings`, `favorites`, `watched`, `watchlist`, `match_calculations`, `events`. The interaction tables (`ratings`, `favorites`, `watched`, `watchlist`) all use a composite primary key on `(user_id, movie_id)`, which keeps the recommendation engine's per-user lookups index-backed without any extra indexes.
 - **Auth** — Supabase Auth issues JWTs; the frontend attaches them as `Authorization: Bearer <token>`. The backend verifies them itself, statelessly, against Supabase's published JWKS (`app/auth.py`, via `PyJWT`) — no session state or shared secret, no round trip to Supabase per request.
 - **Movie data** — TMDB is the catalog (search, metadata, discovery). Ratings shown to users prefer real IMDb/Rotten Tomatoes numbers from OMDb when available, falling back to TMDB's own rating.
-- **Where to watch** — `GET /movies/{id}/watch-providers?country=IL` returns JustWatch's streaming/rent/buy availability via TMDB, cached in memory for an hour and never stored. TMDB's terms require crediting JustWatch wherever it's shown. The default country comes from Vercel's IP country header (`frontend/app/api/country`), falling back to the browser's language.
 
 ## The recommendation engine
 
