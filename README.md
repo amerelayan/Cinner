@@ -28,7 +28,11 @@ Every movie is encoded into a fixed-length numeric vector (`app/recommendations/
 
 Each block is scaled to length 1 before its weight is applied (genres, keywords and era ×3; cast, director and language ×1). That makes the cosine similarity of two movies a plain weighted average of "how alike are the genres, the keywords, the era…". It also fixes a real bug found by offline testing: without it, every extra keyword made a movie's vector longer and its similarity to everything lower, and since famous movies have the most keywords, the best-known movies got the lowest Match %.
 
-A user's **taste vector** (`app/recommendations/taste.py`) is a weighted average of the vectors of every movie they've interacted with: ratings (weighted by how far above or below that person's usual rating they are, so a bad rating pulls the vector *away* from that movie, not just less toward it), favorites (full weight, a deliberate choice with no ambiguity), watched-but-unrated (a mild positive signal), watchlist (weaker still — interest without confirmation), and onboarding answers (encoded as a synthetic "movie" in the same vector space, at low weight, so real behavior can outweigh a one-time quiz answer). A movie that shows up under more than one signal — e.g. both rated and favorited — counts once, at whichever signal is strongest, so they can't double-count.
+A user's **taste vector** (`app/recommendations/taste.py`) is a weighted average of the vectors of every movie they've interacted with: ratings (weighted by how far above or below that person's usual rating they are, so a bad rating pulls the vector *away* from that movie, not just less toward it), favorites (full weight, a deliberate choice with no ambiguity), watched-but-unrated (a mild positive signal), watchlist (weaker still — interest without confirmation), and taste-quiz answers (encoded as a synthetic "movie" in the same vector space that counts as much as two favorites, so real behavior soon outweighs a one-time answer). A movie that shows up under more than one signal — e.g. both rated and favorited — counts once, at whichever signal is strongest, so they can't double-count.
+
+### The taste quiz
+
+New users get five questions after signing up (`app/taste_quiz.py`), all skippable: movies they love, genres they enjoy, genres they never want to see, eras, and languages. Loved movies count as favorites in the taste vector (the first five also fill the profile's favorites). Genres, eras and languages steer both the vector and which candidates For You fetches. Genres to avoid and unchosen languages are firm answers: For You leaves those movies out, and Match % is multiplied by 0.25 or 0.75 on their own pages, with the reason shown. These factors and the quiz's weight are hand-picked and were not part of the offline evaluation below. The answers live in `profiles`; run `backend/sql/taste_quiz.sql` once in Supabase **before** deploying. Without it the site still works, but the quiz can't be saved and isn't offered at login.
 
 ### Scoring: Match % and Predicted Rating
 
@@ -112,7 +116,9 @@ backend/
     movie_lists.py         Hourly-cached trending/top-rated/popular lists
     featured.py            Homepage poster wall selection
     feedback.py            Feedback form endpoint (table: sql/feedback.sql)
+    taste_quiz.py          New-user taste quiz (columns: sql/taste_quiz.sql)
     recommendations/
+      answers.py             What the taste-quiz answers say about a movie
       vectorize.py          Movie -> feature vector
       taste.py              User interactions -> taste vector
       score.py              Match % and Predicted Rating

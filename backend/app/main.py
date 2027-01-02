@@ -22,7 +22,7 @@ from app.movie_lists import get_popular_movies, get_top_rated_movies, get_trendi
 from app.omdb import fetch_ratings_or_empty
 from app.recommendations.foryou import build_for_you
 from app.recommendations.pickforme import pick_movies
-from app.recommendations.score import compute_match_percentage, explain_match, predict_rating
+from app.recommendations.score import compute_match_percentage, explain_match
 from app.recommendations.taste import fetch_profile, gather_user_taste, get_reference_movies
 from app.recommendations.vectorize import vectorize_movie
 from app.taste_quiz import needs_quiz, router as taste_quiz_router
@@ -293,49 +293,21 @@ async def calculate_match(tmdb_id: int, user: dict = Depends(get_current_user)):
         movie = dict(movie_row)
         movie_vector = vectorize_movie(movie)
 
-        taste_vector, rated_movies, profile = await gather_user_taste(conn, user["sub"])
+        taste_vector, profile = await gather_user_taste(conn, user["sub"])
         match_pct = compute_match_percentage(taste_vector, movie_vector, movie, profile)
-        predicted_rating, method = predict_rating(rated_movies, movie_vector, match_pct, movie)
 
-        reference_movies = await get_reference_movies(
-            conn, user["sub"], (profile or {}).get("loved_movie_ids") or []
-        )
+        reference_movies = await get_reference_movies(conn, user["sub"], profile)
         reasons = explain_match(movie, profile or {}, reference_movies)
-
-        await conn.execute(
-            """
-            INSERT INTO public.match_calculations
-                (user_id, movie_id, match_pct, predicted_rating, method, reasons)
-            VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-            ON CONFLICT (user_id, movie_id) DO UPDATE SET
-                match_pct = EXCLUDED.match_pct,
-                predicted_rating = EXCLUDED.predicted_rating,
-                method = EXCLUDED.method,
-                reasons = EXCLUDED.reasons,
-                computed_at = now()
-            """,
-            user["sub"],
-            tmdb_id,
-            match_pct,
-            predicted_rating,
-            method,
-            json.dumps(reasons),
-        )
 
         await _log_event(
             conn,
             user["sub"],
             "match_calculated",
             movie_id=tmdb_id,
-            metadata={"match_pct": match_pct, "predicted_rating": predicted_rating, "method": method},
+            metadata={"match_pct": match_pct},
         )
 
-    return {
-        "match_pct": match_pct,
-        "predicted_rating": predicted_rating,
-        "method": method,
-        "reasons": reasons,
-    }
+    return {"match_pct": match_pct, "reasons": reasons}
 
 
 async def cache_movie_or_404(conn, tmdb_id: int) -> None:
@@ -641,7 +613,8 @@ async def create_profile(payload: ProfileCreate, user: dict = Depends(get_curren
     return {"id": user_id, "username": username}
 
 
-# Everything stored per user, in the order it is deleted. Profiles go last because the
+# Everything stored per user, in the order it is deleted. match_calculations is no longer
+# written to, but older accounts still have rows there. Profiles go last because the
 # other tables may reference them.
 USER_DATA_TABLES = ["events", "match_calculations", "ratings", "favorites", "watched", "watchlist"]
 

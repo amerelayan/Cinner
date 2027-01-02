@@ -5,8 +5,7 @@
 Deliberately a standalone script, not a service: no new database tables,
 no scheduler, nothing users ever hit. It connects read-only to the same
 database everything else uses, and calls the *actual* production functions
-(_build_taste_vector, fit_rating_model, predict_rating_with_model,
-compute_match_percentage) rather than a parallel
+(_build_taste_vector, compute_match_percentage) rather than a parallel
 reimplementation — an evaluation that tested an approximation of the system
 would prove nothing about the system that actually ships.
 
@@ -36,13 +35,7 @@ from sklearn.metrics import roc_auc_score
 
 from app.db import create_db_pool
 
-from app.recommendations.score import (
-    RatedMovie,
-    compute_match_percentage,
-    fit_rating_model,
-    predict_rating_with_model,
-    quality_anchor,
-)
+from app.recommendations.score import compute_match_percentage, quality_anchor
 from app.recommendations.taste import (
     _build_taste_vector,
     _fetch_user_interactions,
@@ -54,7 +47,7 @@ from app.tmdb import VALID_GENRES
 
 GENRE_DIMS = len(VALID_GENRES)
 
-RANK_K = 8  # matches SECTION_SIZE elsewhere — what a real "For You" row shows
+RANK_K = 8  # what the For You page shows of Top Matches before "Show more"
 NUM_NEGATIVES = 49  # candidate pool per fold = 1 relevant + 49 sampled negatives
 
 MOVIE_COLUMNS = """id, genres, main_cast, director, language, release_date,
@@ -77,7 +70,7 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
     """One fold per rated-or-favorited movie: holds it out, rebuilds the
     taste vector from everything else, and scores it — both with and
     without the onboarding-preference term, so the cold-start ablation
-    (section 3 below) doesn't need a second, separate pass over the data."""
+    (section 2 below) doesn't need a second, separate pass over the data."""
     profile = await fetch_profile(conn, user_id)
     interactions = await _fetch_user_interactions(conn, user_id)
     add_loved_movies(interactions, profile)
@@ -96,7 +89,6 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
     )
     movie_rows = {r["id"]: dict(r) for r in rows}
     movie_vectors = {mid: vectorize_movie(row) for mid, row in movie_rows.items()}
-    quality_by_id = {mid: quality_anchor(row) for mid, row in movie_rows.items()}
 
     labeled_ids = interactions["favorites"] | set(interactions["ratings"])
     folds = []
@@ -121,19 +113,6 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
             taste_with_onboarding, movie_vector, movie_rows[held_out_id], profile
         )
 
-        predicted_rating, personal_mean_baseline = None, None
-        if actual_rating is not None:
-            rated_movies_fold = [
-                RatedMovie(movie_vectors[m], r, quality_by_id[m])
-                for m, r in fold_interactions["ratings"].items() if m in movie_vectors
-            ]
-            model = fit_rating_model(rated_movies_fold)
-            predicted_rating, _ = predict_rating_with_model(
-                model, rated_movies_fold, movie_vector, match_pct, movie_rows[held_out_id]
-            )
-            other_ratings = [m.rating for m in rated_movies_fold]
-            personal_mean_baseline = float(np.mean(other_ratings)) if other_ratings else 6.5
-
         folds.append(
             {
                 "user_id": user_id,
@@ -141,9 +120,6 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
                 "label": label,
                 "actual_rating": actual_rating,
                 "match_pct": match_pct,
-                "predicted_rating": predicted_rating,
-                "personal_mean_baseline": personal_mean_baseline,
-                "popularity_baseline": quality_anchor(movie_rows[held_out_id]),
                 "taste_with_onboarding": taste_with_onboarding,
                 "taste_no_onboarding": taste_no_onboarding,
                 "movie_vector": movie_vector,
@@ -152,11 +128,6 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
             }
         )
     return folds
-
-
-def _mae_rmse(pairs: list[tuple[float, float]]) -> tuple[float, float]:
-    diffs = np.array([actual - predicted for actual, predicted in pairs])
-    return float(np.mean(np.abs(diffs))), float(np.sqrt(np.mean(diffs**2)))
 
 
 def _spearman(x: list[float], y: list[float]) -> float:
@@ -234,32 +205,9 @@ async def run() -> None:
             f"{len(rating_folds)} of them numeric ratings across {users_with_ratings} account(s)."
         )
 
-        # 1. Prediction accuracy (MAE/RMSE) vs. two baselines
+        # 1. Match % validation — AUC + Spearman against real preference labels
         print("\n" + "-" * 72)
-        print("1. PREDICTED RATING — MAE / RMSE (lower is better)")
-        print("-" * 72)
-        if len(rating_folds) < 5:
-            print("Not enough held-out ratings yet for a meaningful number (need 5+).")
-        else:
-            cinner_pairs = [(f["actual_rating"], f["predicted_rating"]) for f in rating_folds]
-            personal_pairs = [(f["actual_rating"], f["personal_mean_baseline"]) for f in rating_folds]
-            popularity_pairs = [(f["actual_rating"], f["popularity_baseline"]) for f in rating_folds]
-            for name, pairs in [
-                ("Cinner (regression + quality anchor)", cinner_pairs),
-                ("Baseline: personal average rating", personal_pairs),
-                ("Baseline: global popularity/rating", popularity_pairs),
-            ]:
-                mae, rmse = _mae_rmse(pairs)
-                print(f"  {name:<38} MAE={mae:.2f}  RMSE={rmse:.2f}")
-            print(
-                f"\n  Caveat: {users_with_ratings} account(s) currently have enough ratings to "
-                "contribute here — treat this as proof the harness is leakage-free and correct, "
-                "not yet a statistically powerful verdict."
-            )
-
-        # 2. Match % validation — AUC + Spearman against real preference labels
-        print("\n" + "-" * 72)
-        print("2. MATCH % VALIDATION (does high Match % predict actual preference?)")
+        print("1. MATCH % VALIDATION (does high Match % predict actual preference?)")
         print("-" * 72)
         print('Label = 1 if the movie was favorited or rated 7+, else 0 (from held-out data).')
         labels = [f["label"] for f in all_folds]
@@ -273,9 +221,9 @@ async def run() -> None:
             print(f"  Spearman correlation (Match % vs. actual preference): {spearman:.3f}")
             print("  (0.5 AUC = no better than random; 1.0 = perfect separation)")
 
-        # 3. Ranking quality + baselines + cold-start ablation
+        # 2. Ranking quality + baselines + cold-start ablation
         print("\n" + "-" * 72)
-        print(f"3. RANKING QUALITY — Hit Rate@{RANK_K} / MRR, {NUM_NEGATIVES} sampled negatives per fold")
+        print(f"2. RANKING QUALITY — Hit Rate@{RANK_K} / MRR, {NUM_NEGATIVES} sampled negatives per fold")
         print("-" * 72)
         favorite_folds = [f for f in all_folds if f["label"] == 1]
         if not favorite_folds:

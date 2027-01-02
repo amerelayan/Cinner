@@ -1,7 +1,7 @@
-"""Builds the "For You" page: five ranked lists of recommendations, each
-scored with the same Match %/Predicted Rating pipeline used on individual
-movie pages — but the expensive per-user parts (the taste vector, the fitted
-rating model) happen once per page load, not once per candidate movie.
+"""Builds the "For You" page: a long list of top matches followed by smaller
+themed rows, all scored with the same Match % used on individual movie pages —
+but the expensive per-user part (the taste vector) happens once per page load,
+not once per candidate movie.
 
 Candidate generation leans on TMDB doing the broad filtering (genre, vote
 count band, "people who liked this also liked") via /discover and
@@ -21,12 +21,8 @@ from app.recommendations.answers import (
 )
 from app.recommendations.diversity import diversify
 from app.recommendations.era import era_to_date_range
-from app.recommendations.score import (
-    compute_match_percentage,
-    fit_rating_model,
-    predict_rating_with_model,
-)
-from app.recommendations.taste import gather_user_taste
+from app.recommendations.score import compute_match_percentage, explain_match
+from app.recommendations.taste import gather_user_taste, get_reference_movies
 from app.recommendations.vectorize import vectorize_movie
 from app.tmdb import (
     GENRE_NAME_TO_TMDB_ID,
@@ -35,16 +31,22 @@ from app.tmdb import (
     fetch_recommendations,
 )
 
-SECTION_SIZE = 8
+# Every candidate is fetched and scored whether or not it ends up on the page, so
+# these sizes cost no extra TMDB or OMDb requests.
+TOP_MATCHES_SIZE = 24
+ROW_SIZE = 15
+# The themed rows skip movies already shown higher up, unless that would leave
+# them with fewer than this (one screenful on a computer).
+ROW_MIN_SIZE = 5
 DEFAULT_GENRE_IDS = list(GENRE_NAME_TO_TMDB_ID.values())[:3]
 
-# "Highest Match" and "Rate Highly" are meant to be movies worth actually
-# watching, not just movies that share genre/cast/era patterns with your
-# taste. Match % already counts quality, but a very close match could still
-# outweigh a poor rating. A hard floor keeps genuinely poorly-reviewed movies out of
-# these two sections entirely, rather than just ranking them lower.
-HIGHEST_MATCH_MIN_RATING = 6.0
-HIGHEST_MATCH_MIN_VOTES = 200
+# Top Matches are meant to be movies worth actually watching, not just movies
+# that share genre/cast/era patterns with your taste. Match % already counts
+# quality, but a very close match could still outweigh a poor rating. A hard
+# floor keeps genuinely poorly-reviewed movies out of that section entirely,
+# rather than just ranking them lower.
+TOP_MATCHES_MIN_RATING = 6.0
+TOP_MATCHES_MIN_VOTES = 200
 # Used instead of the floor above when the user has said (at onboarding)
 # that they specifically care about critically-acclaimed movies — "prefers
 # high-rated movies" should mean something stronger than the default floor,
@@ -69,7 +71,7 @@ STATED_LANGUAGE_MIN_VOTES = 20
 
 def _empirical_release_date_ceiling(release_dates: list) -> str | None:
     """If real behavior (favorites, highly-rated, watched) clearly skews
-    older, cap the candidate pool's release date so "Highest Match" can't be
+    older, cap the candidate pool's release date so Top Matches can't be
     dominated by whatever's currently popular and new — which is exactly
     what TMDB's own popularity-sorted /discover otherwise tends to surface,
     regardless of what a person's actual history looks like. This is a real
@@ -89,7 +91,7 @@ def _passes_quality(
     """Prefers the real IMDb rating (via OMDb) when we have it, over TMDB's
     own — same preference used everywhere else quality is checked.
     `other_languages` are the non-English languages this person asked for."""
-    if normalize_language(movie["language"]) in other_languages:
+    if normalize_language(movie.get("language")) in other_languages:
         min_votes = min(min_votes, STATED_LANGUAGE_MIN_VOTES)
     return (movie["imdb_rating"] or movie["tmdb_rating"] or 0) >= min_rating and (
         movie["vote_count"] or 0
@@ -105,12 +107,10 @@ async def _score_pool(
     candidates: list[dict],
     exclude_ids: set[int],
     taste_vector,
-    rated_movies,
-    model,
-    profile: dict | None,
-    min_rating: float | None = None,
-    min_votes: int | None = None,
+    profile: dict,
+    reference_movies: list[dict],
 ) -> list[dict]:
+    """Every candidate the user hasn't already tracked, best match first."""
     seen: set[int] = set()
     candidate_ids = []
     for c in candidates:
@@ -143,7 +143,7 @@ async def _score_pool(
             continue
         vector = vectorize_movie(movie)
         match_pct = compute_match_percentage(taste_vector, vector, movie, profile)
-        predicted_rating, _ = predict_rating_with_model(model, rated_movies, vector, match_pct, movie)
+        reasons = explain_match(movie, profile, reference_movies)
         scored.append(
             {
                 "tmdb_id": movie["id"],
@@ -151,7 +151,9 @@ async def _score_pool(
                 "release_date": movie["release_date"].isoformat() if movie["release_date"] else None,
                 "poster_path": movie["poster_path"],
                 "match_pct": match_pct,
-                "predicted_rating": predicted_rating,
+                "reason": reasons[0] if reasons else None,
+                "genres": movie["genres"],
+                "runtime_minutes": movie["runtime_minutes"],
                 "tmdb_rating": movie["tmdb_rating"],
                 "imdb_rating": movie["imdb_rating"],
                 "vote_count": movie["vote_count"],
@@ -160,22 +162,20 @@ async def _score_pool(
             }
         )
 
-    # Applied here, before truncation to SECTION_SIZE — filtering afterward
-    # would be too late: sorting by raw match % first and only then checking
-    # quality can throw away genuinely good candidates that simply didn't
-    # crack the top few by cosine similarity alone (a pool of 100 candidates
-    # can easily have its top 8 by similarity all be obscure, low-vote
-    # titles, discarding well-reviewed ones ranked a little lower).
-    if min_rating is not None or min_votes is not None:
-        scored = [m for m in scored if _passes_quality(m, min_rating or 0.0, min_votes or 0, _other_languages(profile))]
-
     scored.sort(key=lambda m: m["match_pct"], reverse=True)
-    # Caps how many results from the same franchise/series can appear in one
-    # section — otherwise the top of a ranked-by-similarity list tends to
-    # cluster around whichever series scores highest (e.g. every Batman movie
-    # a user has shown interest in), which reads as repetitive rather than
-    # genuinely varied even though each individual pick is a fair match.
-    return diversify(scored, SECTION_SIZE)
+    return scored
+
+
+def _pick_row(candidates: list[dict], shown_ids: set[int]) -> list[dict]:
+    """The best matches not shown higher up the page, topped up with repeats only
+    if the row would otherwise look empty."""
+    row = diversify([m for m in candidates if m["tmdb_id"] not in shown_ids], ROW_SIZE)
+    if len(row) < ROW_MIN_SIZE:
+        repeats = [m for m in candidates if m["tmdb_id"] in shown_ids]
+        row = diversify(row + repeats, ROW_MIN_SIZE)
+        row.sort(key=lambda m: m["match_pct"], reverse=True)
+    shown_ids.update(m["tmdb_id"] for m in row)
+    return row
 
 
 async def build_for_you(pool, user_id: str) -> dict:
@@ -225,11 +225,10 @@ async def build_for_you(pool, user_id: str) -> dict:
             )
         }
 
-        taste_vector, rated_movies, profile = await gather_user_taste(conn, user_id)
+        taste_vector, profile = await gather_user_taste(conn, user_id)
+        reference_movies = await get_reference_movies(conn, user_id, profile)
 
-    model = fit_rating_model(rated_movies)
-
-    # The candidate pool for "Highest Match"/"Hidden Gems" comes from TMDB
+    # The candidate pool for Top Matches/Hidden Gems comes from TMDB
     # /discover filtered by genre, so it has to reflect what the user
     # actually likes right now — not just the genres they picked once during
     # onboarding. Otherwise a taste vector that has since shifted (e.g. new
@@ -246,6 +245,9 @@ async def build_for_you(pool, user_id: str) -> dict:
     for row in highly_rated:
         for g in row["genres"] or []:
             genre_counts[g] += 1
+    # Loving one horror movie doesn't undo "never show me horror".
+    for g in (profile or {}).get("avoided_genres") or []:
+        del genre_counts[g]
 
     taste_genre_ids = [
         GENRE_NAME_TO_TMDB_ID[g] for g, _ in genre_counts.most_common(4) if g in GENRE_NAME_TO_TMDB_ID
@@ -282,7 +284,7 @@ async def build_for_you(pool, user_id: str) -> dict:
     # meaningfully higher bar and a pool actually sorted by quality — not
     # just the same floor everyone else gets.
     prefers_acclaimed = bool(profile and profile.get("prefers_imdb_top_250"))
-    genre_pool_min_rating = ACCLAIMED_MIN_RATING if prefers_acclaimed else HIGHEST_MATCH_MIN_RATING
+    genre_pool_min_rating = ACCLAIMED_MIN_RATING if prefers_acclaimed else TOP_MATCHES_MIN_RATING
     genre_pool_sort_by = "vote_average.desc" if prefers_acclaimed else "popularity.desc"
 
     # "Because you liked X" seeds from their single highest-rated movie, or —
@@ -292,18 +294,11 @@ async def build_for_you(pool, user_id: str) -> dict:
     seed_row = top_rated or (favorites[0] if favorites else None)
     because_you_liked_title = seed_row["title"] if seed_row else None
 
-    # Fetching each section's candidate *list* (cheap, one TMDB call each) is
-    # sequenced here for clarity, but the truly expensive part — caching and
-    # fully detailing every candidate movie in each pool — happens inside
-    # _score_pool. Running all four pools' scoring concurrently (below)
-    # rather than one after another is what actually matters for speed: it's
-    # the same fix that took the homepage's poster wall from ~9s to ~2s,
-    # applied one level up.
     other_languages = _other_languages(profile)
     genre_pool, hidden_gems_pool, language_pool, favorite_recs_lists, seed_recs = await asyncio.gather(
         fetch_discover_by_genres(
             preferred_genre_ids,
-            vote_count_gte=HIGHEST_MATCH_MIN_VOTES,
+            vote_count_gte=TOP_MATCHES_MIN_VOTES,
             vote_average_gte=genre_pool_min_rating,
             release_date_gte=release_date_gte,
             release_date_lte=release_date_lte,
@@ -336,62 +331,52 @@ async def build_for_you(pool, user_id: str) -> dict:
     )
     favorite_recs = [movie for recs in favorite_recs_lists for movie in recs]
 
+    # Scored as one merged pool: the lists overlap a lot, and scoring them
+    # separately would look up the same new movie at TMDB and OMDb more than once.
+    scored = await _score_pool(
+        pool,
+        genre_pool + language_pool + favorite_recs + seed_recs + hidden_gems_pool,
+        exclude_ids,
+        taste_vector,
+        profile or {},
+        reference_movies,
+    )
+
     # TMDB's own /recommendations (what "Based on Your Favorites" and
     # "Because You Liked X" are built from) can return genuinely obscure,
     # poorly-reviewed titles that merely share genre/theme with a favorite —
     # a low-budget knockoff can share enough surface traits with a beloved
     # classic to score deceptively high on Match % despite being a bad movie.
-    # Cosine similarity alone can't tell "similar taste-wise" from "actually
-    # worth watching", so both pools get the same quality floor Highest
-    # Match already has, passed into _score_pool itself so it's applied
-    # before truncating to the top few by similarity, not after.
-    genre_scored, based_on_favorites, because_you_liked, hidden_gems = await asyncio.gather(
-        _score_pool(pool, genre_pool + language_pool, exclude_ids, taste_vector, rated_movies, model, profile),
-        _score_pool(
-            pool, favorite_recs, exclude_ids, taste_vector, rated_movies, model, profile,
-            genre_pool_min_rating, HIGHEST_MATCH_MIN_VOTES,
-        ),
-        _score_pool(
-            pool, seed_recs, exclude_ids, taste_vector, rated_movies, model, profile,
-            genre_pool_min_rating, HIGHEST_MATCH_MIN_VOTES,
-        ),
-        _score_pool(pool, hidden_gems_pool, exclude_ids, taste_vector, rated_movies, model, profile),
-    )
+    # So those rows get the same quality floor as Top Matches, applied before
+    # cutting the list down to the best few, not after.
+    good = [m for m in scored if _passes_quality(m, genre_pool_min_rating, TOP_MATCHES_MIN_VOTES, other_languages)]
 
-    # "Highest Match" and "Rate Highly" are meant to surface the single best
-    # score across everything scored this page load — not just the
-    # genre-discover pool. That pool alone is popularity-sorted and only one
-    # page deep, so it systematically misses movies that TMDB's own
-    # per-favorite recommendations surface instead (e.g. an older sequel a
-    # fan of the original would love, but that isn't "trending" right now).
-    # We merge every already-scored pool and re-rank, so a high match found
-    # via any source can appear here.
-    combined: dict[int, dict] = {}
-    for scored in (genre_scored, based_on_favorites, because_you_liked, hidden_gems):
-        for movie in scored:
-            existing = combined.get(movie["tmdb_id"])
-            if existing is None or movie["match_pct"] > existing["match_pct"]:
-                combined[movie["tmdb_id"]] = movie
-
-    # Release date also can't be pre-filtered server-side for /recommendations
-    # -sourced movies, so it's enforced here too. Release-date strings compare
-    # correctly as plain strings since they're ISO 8601 (YYYY-MM-DD).
-    quality_pool = [
+    # Top Matches ranks every pool together, not just the genre one: that pool is
+    # popularity-sorted, so it misses movies only the per-favorite recommendations
+    # surface (e.g. an older sequel a fan of the original would love). Release
+    # date can't be pre-filtered server-side for those, so it's enforced here.
+    # Release-date strings compare correctly since they're ISO 8601.
+    in_date_range = [
         m
-        for m in combined.values()
-        if _passes_quality(m, genre_pool_min_rating, HIGHEST_MATCH_MIN_VOTES, other_languages)
-        and (release_date_lte is None or not m["release_date"] or m["release_date"] <= release_date_lte)
+        for m in good
+        if (release_date_lte is None or not m["release_date"] or m["release_date"] <= release_date_lte)
         and (release_date_gte is None or not m["release_date"] or m["release_date"] >= release_date_gte)
     ]
+    # diversify() keeps one franchise from filling the list, here and in the rows.
+    top_matches = diversify(in_date_range, TOP_MATCHES_SIZE)
+    shown_ids = {m["tmdb_id"] for m in top_matches}
 
-    highest_match = diversify(sorted(quality_pool, key=lambda m: m["match_pct"], reverse=True), SECTION_SIZE)
-    rate_highly = diversify(
-        sorted(quality_pool, key=lambda m: m["predicted_rating"], reverse=True), SECTION_SIZE
-    )
+    def row_from(movies: list[dict], source: list[dict]) -> list[dict]:
+        source_ids = {m["tmdb_id"] for m in source}
+        return _pick_row([m for m in movies if m["tmdb_id"] in source_ids], shown_ids)
+
+    # The narrowest pool picks first, so the wider ones don't use up its movies.
+    because_you_liked = row_from(good, seed_recs)
+    based_on_favorites = row_from(good, favorite_recs)
+    hidden_gems = row_from(scored, hidden_gems_pool)
 
     return {
-        "highest_match": highest_match,
-        "rate_highly": rate_highly,
+        "highest_match": top_matches,
         "based_on_favorites": based_on_favorites,
         "because_you_liked": {"seed_title": because_you_liked_title, "movies": because_you_liked},
         "hidden_gems": hidden_gems,

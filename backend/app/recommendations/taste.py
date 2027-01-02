@@ -26,8 +26,7 @@ signals about the same movie can't double-count.
 gather_user_taste() is the one entry point this module is meant to be used
 through: it fetches everything above in 3 database round trips total rather
 than the 8 an earlier version needed (a separate query per table, plus a
-second, overlapping fetch for the ratings used to train the predicted-rating
-model). Each round trip to a remote database has real, compounding latency,
+second, overlapping fetch for ratings). Each round trip to a remote database has real, compounding latency,
 so this mattered more than the vector math itself once measured.
 """
 
@@ -36,7 +35,6 @@ from datetime import date
 import numpy as np
 
 from app.recommendations.answers import ERA_YEARS
-from app.recommendations.score import RatedMovie, quality_anchor
 from app.recommendations.vectorize import VECTOR_DIMS, combine_blocks, vectorize_movie
 
 FAVORITE_WEIGHT = 1.0
@@ -48,7 +46,8 @@ PREFERENCE_WEIGHT = 2.0
 
 # Accounts made before the taste quiz answered a different era question. This
 # maps it onto a typical release year. "no_preference" is left out entirely
-# rather than mapped to a mid-point, since it's a statement of indifference, not a preference for medium-aged movies.
+# rather than mapped to a mid-point, since it's a statement of
+# indifference, not a preference for medium-aged movies.
 ERA_TO_YEARS_AGO = {
     "new": 0,
     "last_5_years": 3,
@@ -176,11 +175,10 @@ def _build_taste_vector(
 
 async def gather_user_taste(
     conn, user_id: str
-) -> tuple[np.ndarray, list[RatedMovie], dict | None]:
-    """Everything a match calculation needs about a user: their taste vector,
-    the rated movies used to train the predicted-rating model, and their raw
-    profile (reused for match-reason explanations) — built from one shared fetch instead of three separate, overlapping ones
-    that each queried the profile and/or ratings and movies on their own."""
+) -> tuple[np.ndarray, dict | None]:
+    """Everything a match calculation needs about a user: their taste vector
+    and their raw profile (reused for match-reason explanations), built from one
+    shared fetch instead of separate, overlapping ones."""
     profile = await fetch_profile(conn, user_id)
     interactions = await _fetch_user_interactions(conn, user_id)
     add_loved_movies(interactions, profile)
@@ -192,7 +190,6 @@ async def gather_user_taste(
         | interactions["watchlist"]
     )
     movie_vectors: dict[int, np.ndarray] = {}
-    quality_by_id: dict[int, float] = {}
     if all_ids:
         rows = await conn.fetch(
             """
@@ -203,24 +200,17 @@ async def gather_user_taste(
             list(all_ids),
         )
         movie_vectors = {r["id"]: vectorize_movie(dict(r)) for r in rows}
-        quality_by_id = {r["id"]: quality_anchor(dict(r)) for r in rows}
 
     taste_vector = _build_taste_vector(interactions, movie_vectors, profile)
-    rated_movies = [
-        RatedMovie(movie_vectors[movie_id], rating, quality_by_id[movie_id])
-        for movie_id, rating in interactions["ratings"].items()
-        if movie_id in movie_vectors
-    ]
-
-    return taste_vector, rated_movies, profile
+    return taste_vector, profile
 
 
-async def get_reference_movies(conn, user_id: str, loved_ids: list[int]) -> list[dict]:
-    """Favorites, movies loved in the taste quiz and highly-rated movies (8+), used to explain a match in
-    terms of real overlap — "also directed by...", "also stars..."."""
+async def get_reference_movies(conn, user_id: str, profile: dict | None) -> list[dict]:
+    """Favorites, movies loved in the taste quiz and highly-rated movies (8+),
+    used to explain a match in terms of real overlap — "also directed by...", "also stars...", "like..."."""
     rows = await conn.fetch(
         """
-        SELECT DISTINCT m.title, m.director, m.main_cast
+        SELECT m.id, m.title, m.director, m.main_cast, m.genres
         FROM public.movies m
         WHERE m.id = ANY($2::int[]) OR m.id IN (
             SELECT movie_id FROM public.favorites WHERE user_id = $1
@@ -229,6 +219,6 @@ async def get_reference_movies(conn, user_id: str, loved_ids: list[int]) -> list
         )
         """,
         user_id,
-        loved_ids,
+        (profile or {}).get("loved_movie_ids") or [],
     )
     return [dict(r) for r in rows]
