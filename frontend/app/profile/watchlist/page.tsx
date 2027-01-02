@@ -1,4 +1,7 @@
+import type { Metadata } from "next";
 import TrackedMoviesGrid from "@/components/TrackedMoviesGrid";
+
+export const metadata: Metadata = { title: "Watchlist" };
 
 export default function WatchlistPage() {
   return (

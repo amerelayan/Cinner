@@ -30,7 +30,9 @@ const DESCRIPTION =
 export const metadata: Metadata = {
   // Link previews need absolute URLs; the image itself is app/opengraph-image.png.
   metadataBase: new URL("https://cinner.vercel.app"),
-  title: { default: TITLE, template: "%s · Cinner" },
+  // Every page names its own tab; pages that are client components do it in a
+  // layout.tsx next to them, because metadata only works in server components.
+  title: { default: TITLE, template: "Cinner: %s" },
   description: DESCRIPTION,
   openGraph: { type: "website", siteName: "Cinner", title: TITLE, description: DESCRIPTION },
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
