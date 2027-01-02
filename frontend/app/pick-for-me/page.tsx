@@ -233,7 +233,7 @@ export default function PickForMePage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-20 pt-14 sm:px-6">
+    <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-20 pt-14 max-sm:pb-10 max-sm:pt-7 sm:px-6">
       <div className="text-center">
         <p className="font-display text-3xl tracking-wide text-foreground sm:text-4xl">
           Pick a Movie for Me
@@ -246,7 +246,7 @@ export default function PickForMePage() {
       {error && <p className="mt-6 text-center text-sm text-accent">{error}</p>}
 
       {view === "quiz" && (
-        <div className="mt-10 rounded border border-border bg-surface p-6 sm:p-10">
+        <div className="mt-10 rounded border border-border bg-surface p-6 max-sm:mt-6 max-sm:px-4 sm:p-10">
           <div>
             <p className="mb-4 text-center text-sm text-muted">
               What are you in the mood for? (pick one or more)
@@ -264,7 +264,7 @@ export default function PickForMePage() {
             </div>
           </div>
 
-          <div className="mt-10">
+          <div className="mt-10 max-sm:mt-8">
             <p className="mb-4 text-center text-sm text-muted">How old should it be?</p>
             <div className="flex flex-wrap justify-center gap-2.5">
               {AGE_OPTIONS.map((opt) => (
@@ -279,7 +279,7 @@ export default function PickForMePage() {
             </div>
           </div>
 
-          <div className="mt-10">
+          <div className="mt-10 max-sm:mt-8">
             <p className="mb-4 text-center text-sm text-muted">How are you feeling today?</p>
             <div className="flex flex-wrap justify-center gap-2.5">
               {MOOD_OPTIONS.map((opt) => (
@@ -294,7 +294,7 @@ export default function PickForMePage() {
             </div>
           </div>
 
-          <div className="mt-10">
+          <div className="mt-10 max-sm:mt-8">
             <p className="mb-4 text-center text-sm text-muted">How much time do you have?</p>
             <div className="flex flex-wrap justify-center gap-2.5">
               {TIME_OPTIONS.map((opt) => (
@@ -309,7 +309,7 @@ export default function PickForMePage() {
             </div>
           </div>
 
-          <div className="mt-10">
+          <div className="mt-10 max-sm:mt-8">
             <p className="mb-4 text-center text-sm text-muted">
               Do you want a critically acclaimed pick (IMDb&apos;s Top 250 tier), or are you open to anything decent?
             </p>
@@ -329,7 +329,7 @@ export default function PickForMePage() {
             </div>
           </div>
 
-          <div className="mt-12 flex justify-center">
+          <div className="mt-12 flex justify-center max-sm:mt-8">
             <button
               disabled={
                 selectedGenres.length === 0 ||
@@ -365,12 +365,12 @@ export default function PickForMePage() {
       )}
 
       {view === "reveal" && current && (
-        <div key={revealKey} className="pick-reveal mt-10">
+        <div key={revealKey} className="pick-reveal mt-10 max-sm:mt-6">
           <div className="overflow-hidden rounded border border-border bg-surface shadow-2xl">
             <div className="flex flex-col sm:flex-row">
               <Link
                 href={`/movies/${current.tmdb_id}`}
-                className="block shrink-0 sm:w-64"
+                className="block shrink-0 max-sm:mx-auto max-sm:mt-5 max-sm:w-40 sm:w-64"
               >
                 {current.poster_path ? (
                   <img
@@ -385,7 +385,7 @@ export default function PickForMePage() {
                 )}
               </Link>
 
-              <div className="flex flex-1 flex-col p-6 sm:p-8">
+              <div className="flex flex-1 flex-col p-6 max-sm:p-5 sm:p-8">
                 <Link
                   href={`/movies/${current.tmdb_id}`}
                   className="font-display text-2xl text-foreground hover:text-accent"
@@ -431,10 +431,11 @@ export default function PickForMePage() {
                   </p>
                 )}
 
-                <div className="mt-5 flex gap-2.5">
+                <div className="mt-5 flex flex-wrap gap-2.5">
                   <TrackButton
                     icon="eye"
                     size="sm"
+                    labelOnPhone
                     active={tracked.watched}
                     inactiveLabel="Watch"
                     activeLabel="Watched"
@@ -443,6 +444,7 @@ export default function PickForMePage() {
                   <TrackButton
                     icon="bookmark"
                     size="sm"
+                    labelOnPhone
                     active={tracked.in_watchlist}
                     inactiveLabel="Watchlist"
                     activeLabel="In Watchlist"

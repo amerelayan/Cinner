@@ -72,7 +72,7 @@ export default function WhereToWatch({ tmdbId }: { tmdbId: string }) {
   const offers = data ? OFFER_LABELS.filter(([type]) => data.offers[type].length > 0) : [];
 
   return (
-    <section aria-labelledby="where-to-watch" className="mt-8 border-t border-border pt-6">
+    <section aria-labelledby="where-to-watch" className="mt-8 border-t border-border pt-6 max-sm:mt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="where-to-watch" className="font-display text-lg text-foreground">
           Where to watch
@@ -85,7 +85,7 @@ export default function WhereToWatch({ tmdbId }: { tmdbId: string }) {
               setCountry(e.target.value);
               rememberCountry(e.target.value);
             }}
-            className="max-w-[12rem] text-sm"
+            className="max-w-[12rem] text-sm max-sm:max-w-40 max-sm:text-base"
           >
             {countryOptions(country).map(({ code, name }) => (
               <option key={code} value={code}>

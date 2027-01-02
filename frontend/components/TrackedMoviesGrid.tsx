@@ -50,7 +50,7 @@ export default function TrackedMoviesGrid({
   }, [endpoint, responseKey]);
 
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 max-sm:py-5 sm:px-6">
       <div className="flex items-center justify-between">
         <h1 className="font-display text-2xl text-foreground sm:text-3xl">{title}</h1>
         <Link
@@ -70,7 +70,7 @@ export default function TrackedMoviesGrid({
       )}
 
       {!error && movies !== null && movies.length > 0 && (
-        <div className="mt-8 grid grid-cols-4 gap-2.5 sm:grid-cols-6 sm:gap-3 md:grid-cols-8">
+        <div className="mt-8 grid max-sm:mt-5 grid-cols-4 gap-2.5 sm:grid-cols-6 sm:gap-3 md:grid-cols-8">
           {movies.map((m) => (
             <Link key={m.tmdb_id} href={`/movies/${m.tmdb_id}`} className="group">
               {m.poster_path ? (

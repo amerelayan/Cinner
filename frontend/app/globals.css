@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Screens used with a finger, where nothing can be hovered. */
+@custom-variant touch (@media (hover: none));
+
 :root {
   /* Cinner is always dark-themed by design, not conditional on system preference. */
   --background: #0a0908;
