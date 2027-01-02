@@ -2,20 +2,13 @@ import numpy as np
 
 from app.recommendations.score import (
     compute_match_percentage,
-    fit_rating_model,
-    predict_rating_with_model,
-    MIN_RATINGS_FOR_REGRESSION,
-    RatedMovie,
+    explain_match,
 )
 from app.recommendations.vectorize import VECTOR_DIMS
 
 
 def _movie(imdb_rating=None, tmdb_rating=7.0, vote_count=1000):
     return {"imdb_rating": imdb_rating, "tmdb_rating": tmdb_rating, "vote_count": vote_count}
-
-
-def _rated(vector, rating, quality=7.0):
-    return RatedMovie(vector, rating, quality)
 
 
 def _vector(seed: int, dims: int = VECTOR_DIMS) -> np.ndarray:
@@ -59,86 +52,38 @@ class TestMatchPercentage:
         ) > compute_match_percentage(taste, far_movie, _movie())
 
 
-class TestPredictRatingFallback:
-    """No fitted model yet — fewer than MIN_RATINGS_FOR_REGRESSION ratings."""
+HEAT = {
+    "id": 1, "title": "Heat", "director": "Michael Mann",
+    "main_cast": ["Al Pacino"], "genres": ["Action", "Crime", "Drama"],
+}
 
-    def test_new_user_with_no_ratings_uses_neutral_baseline(self):
-        movie = _movie(imdb_rating=None, tmdb_rating=0, vote_count=0)
-        predicted, method = predict_rating_with_model(
-            model=None,
-            rated_movies=[],
-            movie_vector=_vector(1),
-            match_pct=50.0,
-            movie=movie,
+
+def _candidate(**overrides):
+    return {"id": 2, "director": None, "main_cast": [], "genres": [], **overrides}
+
+
+class TestExplainMatch:
+    def test_most_specific_reason_comes_first(self):
+        movie = _candidate(
+            director="Michael Mann", main_cast=["Al Pacino"], genres=["Crime", "Drama"]
         )
-        assert method == "fallback"
-        # No personal history and no quality signal -> should land near the
-        # documented neutral baseline/prior (6.5), not at either extreme.
-        assert 5.0 <= predicted <= 8.0
+        assert explain_match(movie, {"preferred_genres": ["Crime"]}, [HEAT]) == [
+            "Directed by Michael Mann, who also made Heat",
+            "Features Al Pacino, also in Heat",
+            "Crime and Drama, like Heat",
+        ]
 
-    def test_fallback_never_leaves_1_to_10_range(self):
-        movie = _movie(imdb_rating=9.5, tmdb_rating=9.5, vote_count=100000)
-        predicted, _ = predict_rating_with_model(
-            model=None,
-            rated_movies=[_rated(_vector(1), 10.0), _rated(_vector(2), 10.0)],
-            movie_vector=_vector(3),
-            match_pct=100.0,
-            movie=movie,
-        )
-        assert 1.0 <= predicted <= 10.0
+    def test_names_the_favorite_with_the_closest_genres(self):
+        other = {**HEAT, "id": 3, "title": "Se7en", "genres": ["Crime", "Thriller"]}
+        movie = _candidate(genres=["Crime", "Thriller"])
+        assert explain_match(movie, {}, [HEAT, other]) == ["Crime and Thriller, like Se7en"]
 
-    def test_higher_match_pct_nudges_fallback_prediction_up(self):
-        movie = _movie(imdb_rating=7.0, tmdb_rating=7.0, vote_count=1000)
-        rated_movies = [_rated(_vector(1), 7.0), _rated(_vector(2), 7.0)]
-        low_match, _ = predict_rating_with_model(None, rated_movies, _vector(3), 10.0, movie)
-        high_match, _ = predict_rating_with_model(None, rated_movies, _vector(3), 90.0, movie)
-        assert high_match > low_match
+    def test_one_shared_genre_is_not_called_alike(self):
+        movie = _candidate(genres=["Drama", "Romance"])
+        assert explain_match(movie, {}, [HEAT]) == []
+        assert explain_match(movie, {"preferred_genres": ["Romance"]}, [HEAT]) == [
+            "Matches your taste for Romance"
+        ]
 
-
-class TestPredictRatingRegression:
-    """Enough ratings to fit a real per-user model."""
-
-    def test_uses_regression_once_enough_ratings_exist(self):
-        rated_movies = [_rated(_vector(i), float(5 + (i % 5))) for i in range(MIN_RATINGS_FOR_REGRESSION)]
-        model = fit_rating_model(rated_movies)
-        assert model is not None
-        predicted, method = predict_rating_with_model(
-            model, rated_movies, _vector(999), 50.0, _movie()
-        )
-        assert method == "regression"
-        assert 1.0 <= predicted <= 10.0
-
-    def test_no_model_below_minimum_ratings_threshold(self):
-        rated_movies = [_rated(_vector(i), 8.0) for i in range(MIN_RATINGS_FOR_REGRESSION - 1)]
-        assert fit_rating_model(rated_movies) is None
-
-    def test_a_generous_rater_still_gets_low_predictions_for_bad_movies(self):
-        """Someone who rates everything 9.5 should not be told they'd give a
-        badly reviewed movie a 9.5 too."""
-        rated_movies = [_rated(_vector(i), 9.5) for i in range(10)]
-        model = fit_rating_model(rated_movies)
-        bad, _ = predict_rating_with_model(
-            model, rated_movies, _vector(500), 50.0, _movie(tmdb_rating=3.0, vote_count=50000)
-        )
-        good, _ = predict_rating_with_model(
-            model, rated_movies, _vector(500), 50.0, _movie(tmdb_rating=8.0, vote_count=50000)
-        )
-        assert bad < 7 < good
-
-    def test_learns_a_personal_taste_that_differs_from_the_crowd(self):
-        liked, disliked = np.zeros(VECTOR_DIMS), np.zeros(VECTOR_DIMS)
-        liked[0] = disliked[1] = 1.0
-        rated_movies = [_rated(liked, 9.0)] * 5 + [_rated(disliked, 5.0)] * 5
-        model = fit_rating_model(rated_movies)
-        a, _ = predict_rating_with_model(model, rated_movies, liked, 50.0, _movie())
-        b, _ = predict_rating_with_model(model, rated_movies, disliked, 50.0, _movie())
-        assert a > 8 and b < 6
-
-    def test_regression_prediction_never_leaves_1_to_10_range(self):
-        rated_movies = [_rated(_vector(i), float(1 + i % 10)) for i in range(20)]
-        model = fit_rating_model(rated_movies)
-        for seed in range(30):
-            predicted, _ = predict_rating_with_model(
-                model, rated_movies, _vector(seed + 1000), 50.0, _movie()
-            )
-            assert 1.0 <= predicted <= 10.0
+    def test_a_favorite_is_not_compared_with_itself(self):
+        assert explain_match(HEAT, {}, [HEAT]) == []

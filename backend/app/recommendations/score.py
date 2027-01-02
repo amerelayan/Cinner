@@ -1,26 +1,12 @@
-"""Turns a user's taste vector and a candidate movie into two numbers people
-actually care about — Match % and Predicted Rating — plus a short, honest
-explanation of why.
+"""Turns a user's taste vector and a candidate movie into the one number people
+see, Match %, plus a short, honest explanation of why.
 
     Match %            how likely this movie is to be a good pick for them:
                         how similar it is to what they like, plus how well
                         regarded it is in general
-    Predicted Rating    the actual 1-10 score we think they'd give it: the
-                        movie's worldwide rating, corrected for how generous
-                        this person is and for what they in particular like
 """
 
-from typing import NamedTuple
-
 import numpy as np
-from sklearn.linear_model import Ridge
-
-MIN_RATINGS_FOR_REGRESSION = 5
-
-# Ridge's built-in caution: higher means the personal model needs more evidence
-# before it moves a prediction away from the movie's general reputation.
-RIDGE_ALPHA = 1.0
-
 # Same idea as IMDB's own weighted-rating formula: a movie's own worldwide
 # score is only as trustworthy as the number of people who voted on it.
 # QUALITY_PRIOR_VOTE_WEIGHT is "how many votes worth of trust" a neutral prior
@@ -28,17 +14,6 @@ RIDGE_ALPHA = 1.0
 # prior; one with far more is trusted almost at face value.
 QUALITY_PRIOR_MEAN = 6.5
 QUALITY_PRIOR_VOTE_WEIGHT = 200.0
-
-
-class RatedMovie(NamedTuple):
-    vector: np.ndarray
-    rating: float
-    quality: float  # quality_anchor() of the movie
-
-
-class RatingModel(NamedTuple):
-    offset: float
-    ridge: Ridge
 
 
 def quality_anchor(movie: dict) -> float:
@@ -84,75 +59,38 @@ def compute_match_percentage(
     return round(max(0.0, min(1.0, stretched)) * 100, 1)
 
 
-def _generosity_offset(rated_movies: list[RatedMovie]) -> float:
-    """How much higher or lower than the rest of the world this person rates,
-    on average. The +2 keeps one or two ratings from counting as a pattern."""
-    return sum(m.rating - m.quality for m in rated_movies) / (len(rated_movies) + 2)
+def _name_list(names: list[str]) -> str:
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
 
 
-def fit_rating_model(rated_movies: list[RatedMovie]) -> RatingModel | None:
-    """Fits the per-user model once, so scoring many candidate movies (e.g. an
-    entire For You page) reuses it instead of refitting for every candidate.
+def _genre_reason(movie: dict, profile: dict, reference_movies: list[dict]) -> str | None:
+    """Names the favorite whose genres are closest to this movie's, which says
+    more than a bare genre list. One shared genre ("Drama") is too weak for that,
+    so it falls back to the genres they picked themselves."""
+    genres = movie.get("genres") or []
 
-    Ridge does not learn the rating itself, only what is left over once the
-    movie's worldwide rating and this person's generosity are accounted for:
-    "likes sci-fi more than most people do". With little evidence it learns
-    almost nothing, and the prediction safely falls back to those two."""
-    if len(rated_movies) < MIN_RATINGS_FOR_REGRESSION:
-        return None
-    offset = _generosity_offset(rated_movies)
-    X = np.array([m.vector / (np.linalg.norm(m.vector) or 1.0) for m in rated_movies])
-    y = np.array([m.rating - m.quality - offset for m in rated_movies])
-    return RatingModel(offset, Ridge(alpha=RIDGE_ALPHA, fit_intercept=False).fit(X, y))
+    def shared_with(ref: dict) -> list[str]:
+        return [g for g in genres if g in (ref.get("genres") or [])]
 
+    def closeness(ref: dict) -> float:
+        return len(shared_with(ref)) / len(set(genres) | set(ref["genres"]))
 
-def predict_rating_with_model(
-    model: RatingModel | None,
-    rated_movies: list[RatedMovie],
-    movie_vector: np.ndarray,
-    match_pct: float,
-    movie: dict,
-) -> tuple[float, str]:
-    """Returns (predicted_rating, method) — method is "regression" when a
-    fitted model is available, "fallback" otherwise, so callers/UI can be
-    honest about which one produced the number."""
-    quality = quality_anchor(movie)
+    alike = [ref for ref in reference_movies if len(shared_with(ref)) >= 2]
+    if alike:
+        closest = max(alike, key=closeness)
+        return f"{_name_list(shared_with(closest)[:3])}, like {closest['title']}"
 
-    if model is not None:
-        unit_vector = movie_vector / (np.linalg.norm(movie_vector) or 1.0)
-        personal = float(model.ridge.predict(unit_vector.reshape(1, -1))[0])
-        predicted, method = quality + model.offset + personal, "regression"
-    else:
-        # Too few ratings to learn specific tastes from, so nudge by Match %
-        # instead — at most half a point, since it's only a rough signal.
-        nudge = (match_pct - 50) / 50 * 0.5
-        predicted, method = quality + _generosity_offset(rated_movies) + nudge, "fallback"
-
-    return round(min(10.0, max(1.0, predicted)), 1), method
-
-
-def predict_rating(
-    rated_movies: list[RatedMovie],
-    movie_vector: np.ndarray,
-    match_pct: float,
-    movie: dict,
-) -> tuple[float, str]:
-    """Convenience wrapper for scoring a single movie (fits and predicts in
-    one call) — see fit_rating_model/predict_rating_with_model for scoring
-    many candidates against one fitted model."""
-    model = fit_rating_model(rated_movies)
-    return predict_rating_with_model(model, rated_movies, movie_vector, match_pct, movie)
+    preferred = set(profile.get("preferred_genres") or [])
+    shared = [g for g in genres if g in preferred]
+    return f"Matches your taste for {_name_list(shared[:3])}" if shared else None
 
 
 def explain_match(movie: dict, profile: dict, reference_movies: list[dict]) -> list[str]:
-    """Short, honest reasons for the score — each one backed by an actual
-    comparison against real data, not a canned line."""
+    """Short, honest reasons for the score, most specific first. Each one is
+    backed by an actual comparison against real data, not a canned line."""
     reasons: list[str] = []
-
-    preferred_genres = set(profile.get("preferred_genres") or [])
-    shared_genres = preferred_genres & set(movie.get("genres") or [])
-    if shared_genres:
-        reasons.append(f"Matches your taste for {', '.join(sorted(shared_genres))}")
+    # A favorite is not a reason to recommend itself.
+    reference_movies = [ref for ref in reference_movies if ref["id"] != movie["id"]]
 
     if movie.get("director"):
         same_director = next(
@@ -168,6 +106,10 @@ def explain_match(movie: dict, profile: dict, reference_movies: list[dict]) -> l
         if shared_cast:
             reasons.append(f"Features {sorted(shared_cast)[0]}, also in {ref['title']}")
             break
+
+    genre_reason = _genre_reason(movie, profile, reference_movies)
+    if genre_reason:
+        reasons.append(genre_reason)
 
     acclaimed_rating = movie.get("imdb_rating") or movie.get("tmdb_rating")
     if (
