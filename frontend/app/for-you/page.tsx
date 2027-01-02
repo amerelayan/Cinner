@@ -206,7 +206,7 @@ function TopMatches({
   return (
     <section className="mt-12 max-sm:mt-6">
       <h2 className="font-display text-lg tracking-wide text-foreground">🔥 Top Matches</h2>
-      <div className="mt-5 grid gap-4 max-sm:mt-3 max-sm:gap-3 md:grid-cols-2">
+      <div className="mt-5 grid grid-cols-1 gap-4 max-sm:mt-3 max-sm:gap-3 md:grid-cols-2">
         {movies.slice(0, visibleCount).map((movie) => (
           <TopMatchCard
             key={movie.tmdb_id}
