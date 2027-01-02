@@ -87,3 +87,8 @@ class TestExplainMatch:
 
     def test_a_favorite_is_not_compared_with_itself(self):
         assert explain_match(HEAT, {}, [HEAT]) == []
+
+    def test_falls_back_to_the_rating_when_nothing_personal_fits(self):
+        good, bad = _candidate(imdb_rating=8.7), _candidate(imdb_rating=6.1)
+        assert explain_match(good, {}, [HEAT]) == ["Highly rated by audiences worldwide"]
+        assert explain_match(bad, {}, [HEAT]) == []

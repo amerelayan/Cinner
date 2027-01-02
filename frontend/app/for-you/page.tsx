@@ -14,14 +14,17 @@ type Movie = {
   release_date: string | null;
   poster_path: string | null;
   match_pct: number;
-  predicted_rating: number;
+  reason?: string | null;
+  genres?: string[] | null;
+  runtime_minutes?: number | null;
+  imdb_rating?: number | null;
+  tmdb_rating?: number | null;
   watched: boolean;
   in_watchlist: boolean;
 };
 
 type ForYouResponse = {
   highest_match: Omit<Movie, "watched" | "in_watchlist">[];
-  rate_highly: Omit<Movie, "watched" | "in_watchlist">[];
   based_on_favorites: Omit<Movie, "watched" | "in_watchlist">[];
   because_you_liked: { seed_title: string | null; movies: Omit<Movie, "watched" | "in_watchlist">[] };
   hidden_gems: Omit<Movie, "watched" | "in_watchlist">[];
@@ -29,6 +32,7 @@ type ForYouResponse = {
 
 const POSTER_BASE = "https://image.tmdb.org/t/p/w300";
 const PAGE_SIZE = 5;
+const TOP_MATCHES_STEP = 8;
 
 function ArrowIcon({ direction }: { direction: "left" | "right" }) {
   return (
@@ -103,7 +107,6 @@ function MovieCard({
           <span className="font-display-light font-semibold font-stretch-[115%] text-muted"> ({movie.release_date.slice(0, 4)})</span>
         )}
       </Link>
-      <p className="text-xs text-muted">Predicted {movie.predicted_rating}/10</p>
     </div>
   );
 }
@@ -164,6 +167,121 @@ function MovieRow({
   );
 }
 
+function TopMatchCard({
+  movie,
+  onToggleWatched,
+  onToggleWatchlist,
+}: {
+  movie: Movie;
+  onToggleWatched: (movie: Movie) => void;
+  onToggleWatchlist: (movie: Movie) => void;
+}) {
+  const rating = movie.imdb_rating
+    ? `IMDb ${movie.imdb_rating.toFixed(1)}`
+    : movie.tmdb_rating
+      ? `TMDB ${movie.tmdb_rating.toFixed(1)}`
+      : null;
+  const facts = [
+    movie.release_date?.slice(0, 4),
+    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    rating,
+  ].filter(Boolean);
+
+  return (
+    <article className="flex gap-4 rounded border border-border bg-surface p-3">
+      <Link href={`/movies/${movie.tmdb_id}`} className="w-24 shrink-0 sm:w-28" tabIndex={-1} aria-hidden>
+        {movie.poster_path ? (
+          <img
+            src={`${POSTER_BASE}${movie.poster_path}`}
+            alt=""
+            loading="lazy"
+            className="aspect-[2/3] w-full rounded-sm border border-border object-cover"
+          />
+        ) : (
+          <div className="aspect-[2/3] w-full rounded-sm border border-border bg-surface-2" />
+        )}
+      </Link>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <p className="font-display text-xl leading-none text-accent-hover">
+          {movie.match_pct}% <span className="text-[10px] tracking-wide">MATCH</span>
+        </p>
+        <Link
+          href={`/movies/${movie.tmdb_id}`}
+          className="mt-1.5 line-clamp-2 font-display text-[15px] leading-snug tracking-wide text-foreground hover:text-accent-hover"
+        >
+          {movie.title}
+        </Link>
+        <p className="mt-1 text-xs text-muted">{facts.join("  ·  ")}</p>
+        {movie.genres && movie.genres.length > 0 && (
+          <p className="mt-0.5 truncate text-xs text-muted">{movie.genres.slice(0, 3).join(", ")}</p>
+        )}
+        <div className="mt-auto flex items-end justify-between gap-3 pt-2">
+          <p className="line-clamp-2 text-xs leading-snug text-foreground/90">{movie.reason}</p>
+          <div className="flex shrink-0 gap-2">
+            <TrackButton
+              icon="eye"
+              size="sm"
+              active={movie.watched}
+              inactiveLabel="Watch"
+              activeLabel="Watched"
+              onClick={() => onToggleWatched(movie)}
+            />
+            <TrackButton
+              icon="bookmark"
+              size="sm"
+              active={movie.in_watchlist}
+              inactiveLabel="Watchlist"
+              activeLabel="In Watchlist"
+              onClick={() => onToggleWatchlist(movie)}
+            />
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function TopMatches({
+  movies,
+  onToggleWatched,
+  onToggleWatchlist,
+}: {
+  movies: Movie[];
+  onToggleWatched: (movie: Movie) => void;
+  onToggleWatchlist: (movie: Movie) => void;
+}) {
+  const [visibleCount, setVisibleCount] = useState(TOP_MATCHES_STEP);
+
+  if (movies.length === 0) return null;
+
+  return (
+    <section className="mt-12">
+      <h2 className="font-display text-lg tracking-wide text-foreground">🔥 Top Matches</h2>
+      <div className="mt-5 grid gap-4 md:grid-cols-2">
+        {movies.slice(0, visibleCount).map((movie) => (
+          <TopMatchCard
+            key={movie.tmdb_id}
+            movie={movie}
+            onToggleWatched={onToggleWatched}
+            onToggleWatchlist={onToggleWatchlist}
+          />
+        ))}
+      </div>
+      {visibleCount < movies.length && (
+        <div className="mt-6 flex justify-center">
+          <button
+            onClick={() => setVisibleCount((count) => count + TOP_MATCHES_STEP)}
+            className="rounded-full border border-border px-6 py-2.5 text-sm text-foreground transition-colors hover:border-accent hover:text-accent"
+          >
+            Show more matches
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function withDefaults(movies: Omit<Movie, "watched" | "in_watchlist">[]): Movie[] {
   return movies.map((m) => ({ ...m, watched: false, in_watchlist: false }));
 }
@@ -173,7 +291,6 @@ export default function ForYouPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [highestMatch, setHighestMatch] = useState<Movie[]>([]);
-  const [rateHighly, setRateHighly] = useState<Movie[]>([]);
   const [basedOnFavorites, setBasedOnFavorites] = useState<Movie[]>([]);
   const [becauseYouLiked, setBecauseYouLiked] = useState<{ seedTitle: string | null; movies: Movie[] }>({
     seedTitle: null,
@@ -199,7 +316,6 @@ export default function ForYouPage() {
       }
       const data: ForYouResponse = await res.json();
       setHighestMatch(withDefaults(data.highest_match));
-      setRateHighly(withDefaults(data.rate_highly));
       setBasedOnFavorites(withDefaults(data.based_on_favorites));
       setBecauseYouLiked({
         seedTitle: data.because_you_liked.seed_title,
@@ -215,7 +331,6 @@ export default function ForYouPage() {
     const updater = (prev: Movie[]) =>
       prev.map((m) => (m.tmdb_id === tmdbId ? { ...m, ...patch } : m));
     setHighestMatch(updater);
-    setRateHighly(updater);
     setBasedOnFavorites(updater);
     setBecauseYouLiked((prev) => ({ ...prev, movies: updater(prev.movies) }));
     setHiddenGems(updater);
@@ -278,15 +393,8 @@ export default function ForYouPage() {
 
       {!loading && !error && (
         <>
-          <MovieRow
-            title="🔥 Highest Match"
+          <TopMatches
             movies={highestMatch}
-            onToggleWatched={toggleWatched}
-            onToggleWatchlist={toggleWatchlist}
-          />
-          <MovieRow
-            title="⭐ Movies You'd Rate Highly"
-            movies={rateHighly}
             onToggleWatched={toggleWatched}
             onToggleWatchlist={toggleWatchlist}
           />
@@ -313,7 +421,7 @@ export default function ForYouPage() {
             onToggleWatchlist={toggleWatchlist}
           />
 
-          {[highestMatch, rateHighly, basedOnFavorites, becauseYouLiked.movies, hiddenGems].every(
+          {[highestMatch, basedOnFavorites, becauseYouLiked.movies, hiddenGems].every(
             (list) => list.length === 0
           ) && (
             <p className="mt-6 text-sm text-muted">
