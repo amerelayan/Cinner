@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { nextFromUrl, postLoginPath } from "@/lib/auth";
-import GoogleButton from "@/components/GoogleButton";
+import { loginEmail, nextFromUrl, postLoginPath } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
 
@@ -20,9 +19,17 @@ export default function LoginPage() {
     setMessage("");
     setBusy(true);
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({
+        // Accounts made before usernames were enough still log in with their email.
+        email: name.includes("@") ? name.trim() : loginEmail(name),
+        password,
+      });
       if (error) {
-        setMessage(`Login failed: ${error.message}`);
+        setMessage(
+          error.code === "invalid_credentials"
+            ? "Wrong username or password. If you signed up with an email, enter that email instead."
+            : `Login failed: ${error.message}`
+        );
       } else {
         // Return to the page that asked them to log in (set by the sign-up prompt).
         router.push(await postLoginPath(data.session.access_token, nextFromUrl()));
@@ -38,16 +45,17 @@ export default function LoginPage() {
     <main className="flex flex-1 items-center justify-center px-4 py-16">
       <div className="w-full max-w-sm rounded border border-border bg-surface p-8">
         <h1 className="font-display text-2xl text-foreground">Log in</h1>
-        <GoogleButton />
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label htmlFor="email" className="mb-1 block text-xs uppercase tracking-wide text-muted">Email</label>
+            <label htmlFor="username" className="mb-1 block text-xs uppercase tracking-wide text-muted">Username</label>
             <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              id="username"
+              type="text"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               required
               className="w-full"
             />

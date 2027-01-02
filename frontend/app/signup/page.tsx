@@ -5,18 +5,14 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { API_BASE_URL } from "@/lib/api";
-import { errorDetail, USERNAME_PATTERN, USERNAME_RULES } from "@/lib/auth";
-import GoogleButton from "@/components/GoogleButton";
+import { errorDetail, loginEmail, USERNAME_PATTERN, USERNAME_RULES } from "@/lib/auth";
 
 export default function SignupPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [message, setMessage] = useState("");
-
   const [busy, setBusy] = useState(false);
-  const [checkEmail, setCheckEmail] = useState(false);
 
   /** Creates the account. Returns an error to show, or null when done. */
   async function signUp(): Promise<string | null> {
@@ -27,22 +23,22 @@ export default function SignupPage() {
     if (!check.ok) return errorDetail(check, "Couldn't check that username. Please try again.");
     if (!(await check.json()).available) return "That username is already taken. Try another one.";
 
-    const { data, error } = await supabase.auth.signUp({
+    const email = loginEmail(username);
+    // The username is kept with the login too, so an interrupted sign-up can be finished.
+    let { data, error } = await supabase.auth.signUp({
       email,
       password,
-      // The username is kept with the login too, so an interrupted sign-up can be finished.
-      options: { data: { username }, emailRedirectTo: `${window.location.origin}/auth/callback` },
+      options: { data: { username } },
     });
-    if (error) {
-      return error.code === "user_already_exists"
-        ? "You already have an account with this email. Log in to continue."
-        : `Signup failed: ${error.message}`;
+    if (error?.code === "user_already_exists") {
+      // Either someone else's name, or this person's own sign-up that was interrupted
+      // before the profile was saved. Only the right password tells them apart.
+      ({ data, error } = await supabase.auth.signInWithPassword({ email, password }));
+      if (error) return "That username is already taken. Try another one.";
     }
-    if (!data.session) {
-      // Only happens if email confirmation is switched on in Supabase.
-      setCheckEmail(true);
-      return null;
-    }
+    if (error) return `Signup failed: ${error.message}`;
+    // No session means "Confirm email" was switched on in Supabase, which must stay off.
+    if (!data.session) return "Sign-up isn't available right now. Please try again later.";
 
     const res = await fetch(`${API_BASE_URL}/profile`, {
       method: "POST",
@@ -68,58 +64,11 @@ export default function SignupPage() {
     }
   }
 
-  if (checkEmail) {
-    return (
-      <main className="flex flex-1 items-center justify-center px-4 py-16">
-        <div className="w-full max-w-sm rounded border border-border bg-surface p-8 text-center">
-          <h1 className="font-display text-2xl text-foreground">Check your email</h1>
-          <p className="mt-3 text-sm leading-relaxed text-muted">
-            Open the link we sent to <span className="text-foreground">{email}</span> to finish
-            signing up. If you already have an account with this email, log in instead.
-          </p>
-          <Link href="/login" className="mt-6 inline-block text-sm text-foreground underline underline-offset-4">
-            Log in
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
   return (
     <main className="flex flex-1 items-center justify-center px-4 py-16">
       <div className="w-full max-w-sm rounded border border-border bg-surface p-8">
         <h1 className="font-display text-2xl text-foreground">Sign up</h1>
-        <GoogleButton />
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div>
-            <label htmlFor="email" className="mb-1 block text-xs uppercase tracking-wide text-muted">Email</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="w-full"
-            />
-          </div>
-          <div>
-            <label htmlFor="password" className="mb-1 block text-xs uppercase tracking-wide text-muted">
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-              aria-describedby="password-rules"
-              className="w-full"
-            />
-            <p id="password-rules" className="mt-1 text-xs text-muted">At least 6 characters.</p>
-          </div>
           <div>
             <label htmlFor="username" className="mb-1 block text-xs uppercase tracking-wide text-muted">
               Username
@@ -139,6 +88,26 @@ export default function SignupPage() {
               className="w-full"
             />
             <p id="username-rules" className="mt-1 text-xs text-muted">{USERNAME_RULES}</p>
+          </div>
+          <div>
+            <label htmlFor="password" className="mb-1 block text-xs uppercase tracking-wide text-muted">
+              Password
+            </label>
+            <input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={6}
+              aria-describedby="password-rules"
+              className="w-full"
+            />
+            <p id="password-rules" className="mt-1 text-xs text-muted">
+              At least 6 characters. Save it somewhere safe: without an email, it can&apos;t be
+              reset.
+            </p>
           </div>
           <button
             type="submit"

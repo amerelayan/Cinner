@@ -10,8 +10,8 @@ import { chooseUsernamePath, isAuthPage, knownToHaveProfile, rememberHasProfile 
 const OPEN_PAGES = ["/privacy"];
 
 /**
- * An account can exist without a username: a sign-up that was interrupted, or a first
- * Google login. Wherever such a person lands, this sends them to choose one.
+ * A login can exist without a profile when a sign-up was interrupted. Wherever such a
+ * person lands, this sends them to finish it.
  */
 export default function ProfileGate() {
   const pathname = usePathname() || "/";

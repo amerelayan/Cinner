@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { API_BASE_URL } from "@/lib/api";
 import {
   errorDetail,
+  loginName,
   nextFromUrl,
   postLoginPath,
   rememberHasProfile,
@@ -21,6 +22,7 @@ export default function ChooseUsernamePage() {
   const [username, setUsername] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [fixed, setFixed] = useState(false); // the name they log in with can't change here
 
   useEffect(() => {
     async function init() {
@@ -37,7 +39,10 @@ export default function ChooseUsernamePage() {
       }
       // Kept from a sign-up that stopped before the username was saved.
       const wanted = data.session.user.user_metadata?.username;
-      if (typeof wanted === "string") setUsername(wanted);
+      const name = loginName(data.session.user.email);
+      if (typeof wanted === "string" && (!name || wanted.toLowerCase() === name)) setUsername(wanted);
+      else if (name) setUsername(name);
+      setFixed(name !== null);
       setReady(true);
     }
     init().catch(() => setReady(true));
@@ -66,7 +71,11 @@ export default function ChooseUsernamePage() {
         router.replace("/onboarding");
         return;
       }
-      setMessage(await errorDetail(res, "Couldn't save your username. Please try again."));
+      setMessage(
+        fixed && res.status === 409
+          ? "That username is already taken. Log out and sign up with another one."
+          : await errorDetail(res, "Couldn't save your username. Please try again.")
+      );
     } catch {
       setMessage("Couldn't reach the server. Please try again.");
     }
@@ -84,7 +93,7 @@ export default function ChooseUsernamePage() {
   return (
     <main className="flex flex-1 items-center justify-center px-4 py-16">
       <div className="w-full max-w-sm rounded border border-border bg-surface p-8">
-        <h1 className="font-display text-2xl text-foreground">Choose a username</h1>
+        <h1 className="font-display text-2xl text-foreground">{fixed ? "Finish signing up" : "Choose a username"}</h1>
         <p className="mt-2 text-sm text-muted">One last step to finish your account.</p>
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
@@ -97,6 +106,7 @@ export default function ChooseUsernamePage() {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
+              readOnly={fixed}
               pattern={USERNAME_PATTERN}
               title={USERNAME_RULES}
               autoComplete="username"
@@ -105,7 +115,9 @@ export default function ChooseUsernamePage() {
               aria-describedby="username-rules"
               className="w-full"
             />
-            <p id="username-rules" className="mt-1 text-xs text-muted">{USERNAME_RULES}</p>
+            <p id="username-rules" className="mt-1 text-xs text-muted">
+              {fixed ? "This is the name you log in with." : USERNAME_RULES}
+            </p>
           </div>
           <button
             type="submit"
