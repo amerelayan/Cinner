@@ -24,6 +24,7 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-display: var(--font-archivo-black);
+  --font-display-light: var(--font-archivo);
 }
 
 body {

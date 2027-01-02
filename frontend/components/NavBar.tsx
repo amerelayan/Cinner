@@ -48,7 +48,7 @@ export default function NavBar() {
           <span className="font-display text-xl tracking-[0.15em] max-[359px]:text-base">CINNER</span>
         </Link>
 
-        <nav className="hidden items-center gap-6 text-sm tracking-wide text-muted md:flex">
+        <nav className="hidden items-center gap-4 font-display text-[13px] tracking-wide text-muted md:flex lg:gap-6">
           <Link href="/search" className={NAV_LINK}>
             MOVIES
           </Link>
@@ -68,7 +68,7 @@ export default function NavBar() {
             <>
               <Link
                 href="/profile"
-                className={`text-sm text-muted md:hidden ${NAV_LINK}`}
+                className={`font-display text-xs tracking-wide text-muted md:hidden ${NAV_LINK}`}
               >
                 PROFILE
               </Link>
@@ -111,7 +111,7 @@ export default function NavBar() {
       </div>
 
       {menuOpen && (
-        <nav className="flex flex-col gap-1 border-t border-border px-4 py-3 text-sm tracking-wide text-muted md:hidden">
+        <nav className="flex flex-col gap-1 border-t border-border px-4 py-3 font-display text-[13px] tracking-wide text-muted md:hidden">
           <Link href="/search" className="py-2" onClick={() => setMenuOpen(false)}>
             MOVIES
           </Link>

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Archivo_Black } from "next/font/google";
+import { Geist, Geist_Mono, Archivo, Archivo_Black } from "next/font/google";
 import "./globals.css";
 import ProfileGate from "@/components/ProfileGate";
 import NavBar from "@/components/NavBar";
@@ -23,6 +23,13 @@ const archivoBlack = Archivo_Black({
   weight: "400",
 });
 
+// The lighter companion to Archivo Black, for details set beside a title.
+const archivo = Archivo({
+  variable: "--font-archivo",
+  subsets: ["latin"],
+  axes: ["wdth"],
+});
+
 const TITLE = "Cinner: movie picks that learn your taste";
 const DESCRIPTION =
   "Rate the movies you've seen, keep a watchlist, and get recommendations built around your own taste.";
@@ -42,7 +49,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${archivoBlack.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${archivo.variable} ${archivoBlack.variable} h-full antialiased`}
     >
       <head>
         {/* Opens the connection to TMDB's poster CDN before the first
