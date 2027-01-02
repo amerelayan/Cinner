@@ -119,4 +119,8 @@ def explain_match(movie: dict, profile: dict, reference_movies: list[dict]) -> l
     ):
         reasons.append("A widely acclaimed classic, matching your love of critically-rated films")
 
+    # Nothing personal to point to, so the movie's own reputation is what raised the score.
+    if not reasons and float(acclaimed_rating or 0) >= 7.5:
+        reasons.append("Highly rated by audiences worldwide")
+
     return reasons[:3]

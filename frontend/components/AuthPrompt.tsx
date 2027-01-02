@@ -38,7 +38,7 @@ const COPY: Record<AuthFeature, { eyebrow: string; title: string; body: string }
   match: {
     eyebrow: "Match %",
     title: "See how well it fits your taste",
-    body: "Sign up to get a Match % and a Predicted Rating for any movie, calculated from your own taste.",
+    body: "Sign up to get a Match % for any movie, calculated from your own taste.",
   },
 };
 
