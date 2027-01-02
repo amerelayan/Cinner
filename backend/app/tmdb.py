@@ -192,6 +192,7 @@ async def fetch_discover_by_genres(
     pages: int = 1,
     sort_by: str = "popularity.desc",
     languages: list[str] | None = None,
+    without_genre_id: int | None = None,
 ) -> list[dict]:
     """Lets TMDB do the broad filtering (genre, vote-count band) server-side,
     so our own scoring only has to rank an already-relevant candidate pool
@@ -216,6 +217,8 @@ async def fetch_discover_by_genres(
     }
     if genre_ids:
         params["with_genres"] = "|".join(str(g) for g in genre_ids)
+    if without_genre_id is not None:
+        params["without_genres"] = without_genre_id
     if vote_count_lte is not None:
         params["vote_count.lte"] = vote_count_lte
     if vote_average_gte is not None:
