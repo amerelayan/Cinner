@@ -30,6 +30,8 @@ class FakeConn:
             raise asyncpg.InsufficientPrivilegeError("permission denied")
         if sql.startswith("INSERT") and self.insert_error:
             raise self.insert_error
+        if "pg_advisory_xact_lock" in sql:
+            return "SELECT 1"
         self.writes.append((sql, args))
         return "DELETE 0" if "auth.users" in sql and not self.auth_delete_works else "DELETE 1"
 
@@ -91,6 +93,20 @@ def test_username_taken_between_check_and_insert(client):
 def test_old_token_cannot_recreate_a_deleted_account(client):
     use(FakeConn(insert_error=asyncpg.ForeignKeyViolationError("no such user")))
     assert client.post("/profile", json={"username": "amer"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "email, username, status",
+    [
+        ("amer@users.cinner.invalid", "Amer", 201),
+        ("amer@users.cinner.invalid", "someone", 422),
+        ("amer@gmail.com", "someone", 201),  # older accounts log in with their email
+    ],
+)
+def test_username_matches_the_login_name(client, email, username, status):
+    app.dependency_overrides[get_current_user] = lambda: {"sub": "me", "email": email}
+    use(FakeConn())
+    assert client.post("/profile", json={"username": username}).status_code == status
 
 
 def test_repeated_create_keeps_the_existing_profile(client):

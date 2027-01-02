@@ -575,6 +575,18 @@ def _validate_username(username: str) -> str:
     return username
 
 
+# Supabase needs an email for a password login, so the frontend signs people up with
+# <username>@ this address. ".invalid" is reserved, so no mail can ever be delivered there.
+# Keep in step with frontend/lib/auth.ts.
+LOGIN_EMAIL_SUFFIX = "@users.cinner.invalid"
+
+
+def _login_name(user: dict) -> str | None:
+    """The name this person logs in with, or None for older accounts that use an email."""
+    email = (user.get("email") or "").lower()
+    return email.removesuffix(LOGIN_EMAIL_SUFFIX) if email.endswith(LOGIN_EMAIL_SUFFIX) else None
+
+
 async def _username_taken(conn, username: str) -> bool:
     return await conn.fetchval(
         "SELECT EXISTS(SELECT 1 FROM public.profiles WHERE lower(username) = lower($1))", username
@@ -593,7 +605,16 @@ async def username_available(username: str):
 async def create_profile(payload: ProfileCreate, user: dict = Depends(get_current_user)):
     user_id = user["sub"]
     username = _validate_username(payload.username)
-    async with app.state.pool.acquire() as conn:
+    login_name = _login_name(user)
+    if login_name is not None and login_name != username.lower():
+        # Otherwise the name people see would not be the one that logs them in.
+        raise HTTPException(
+            status_code=422, detail=f"You log in as {login_name}, so that has to be your username"
+        )
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        # The same name can't be claimed twice at once, in any mix of capital letters.
+        # The lock is released when the transaction ends.
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 0))", username)
         # A repeated request (double click, second tab) keeps the profile already there.
         existing = await conn.fetchval("SELECT username FROM public.profiles WHERE id = $1", user_id)
         if existing is not None:

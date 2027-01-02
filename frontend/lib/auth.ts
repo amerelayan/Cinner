@@ -1,12 +1,24 @@
 import { API_BASE_URL } from "@/lib/api";
-import { supabase } from "@/lib/supabaseClient";
 
 export const USERNAME_RULES = "3-20 characters: letters, numbers and underscores only.";
 export const USERNAME_PATTERN = "[A-Za-z0-9_]{3,20}";
 
-const NEXT_KEY = "cinner:auth-next";
+// Supabase needs an email for a password login, so each username gets one that can never
+// receive mail (".invalid" is a reserved ending). Supabase keeps emails unique, which also
+// makes usernames unique whatever their capital letters. Keep in step with backend/app/main.py.
+const LOGIN_EMAIL_SUFFIX = "@users.cinner.invalid";
+
+export function loginEmail(username: string) {
+  return username.trim().toLowerCase() + LOGIN_EMAIL_SUFFIX;
+}
+
+/** The name this login belongs to, or null for older accounts that use a real email. */
+export function loginName(email: string | undefined): string | null {
+  return email?.endsWith(LOGIN_EMAIL_SUFFIX) ? email.slice(0, -LOGIN_EMAIL_SUFFIX.length) : null;
+}
+
 const HAS_PROFILE_KEY = "cinner:has-profile";
-const AUTH_PAGES = ["/login", "/signup", "/auth/callback", "/choose-username"];
+const AUTH_PAGES = ["/login", "/signup", "/choose-username"];
 
 export function isAuthPage(path: string) {
   return AUTH_PAGES.includes(path.split(/[?#]/)[0]);
@@ -46,18 +58,6 @@ function writeSession(key: string, value: string | null) {
   } catch {}
 }
 
-// The page to return to survives the round trip to Google here, so the redirect URL
-// stays exactly the one allow-listed in Supabase.
-export function rememberNext(next: string | null) {
-  writeSession(NEXT_KEY, next);
-}
-
-export function takeRememberedNext(): string | null {
-  const next = safeNextPath(readSession(NEXT_KEY));
-  writeSession(NEXT_KEY, null);
-  return next;
-}
-
 export function knownToHaveProfile(userId: string) {
   return readSession(HAS_PROFILE_KEY) === userId;
 }
@@ -94,27 +94,4 @@ export async function postLoginPath(accessToken: string, next: string | null): P
     profile.preferred_movie_age !== null &&
     profile.prefers_imdb_top_250 !== null;
   return onboardingComplete ? (next ?? "/profile") : "/onboarding";
-}
-
-/** Whether Google login is switched on in Supabase. Read live, so no redeploy is needed. */
-export async function isGoogleEnabled(): Promise<boolean> {
-  try {
-    const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings`, {
-      headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY! },
-    });
-    return res.ok && (await res.json()).external?.google === true;
-  } catch {
-    return false;
-  }
-}
-
-export async function signInWithGoogle(next: string | null) {
-  rememberNext(next);
-  return supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: {
-      redirectTo: `${window.location.origin}/auth/callback`,
-      queryParams: { prompt: "select_account" },
-    },
-  });
 }

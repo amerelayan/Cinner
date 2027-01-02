@@ -25,7 +25,7 @@ export default function PrivacyPage() {
   return (
     <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-16 text-sm leading-relaxed text-muted sm:px-6">
       <h1 className="font-display text-3xl text-foreground">Privacy</h1>
-      <p className="mt-3">Last updated January 1, 2027</p>
+      <p className="mt-3">Last updated January 2, 2027</p>
       <p className="mt-6">
         Cinner is a personal, non-commercial project. You can browse movies without an account. If
         you create one, Cinner stores what it needs to run your account and recommend movies. It
@@ -35,11 +35,10 @@ export default function PrivacyPage() {
       <Section title="What Cinner stores">
         <ul className={LIST}>
           <li>
-            <strong className="text-foreground">Your account:</strong> email address, username, and
-            password. Supabase, the login service, handles the password and keeps it only in hashed
-            form. If you log in with Google, Supabase also stores your Google name, profile picture
-            link, and account ID. Cinner never sees your Google password, and shows only the
-            username you choose.
+            <strong className="text-foreground">Your account:</strong> username and password. No
+            email address is needed. Supabase, the login service, handles the password and keeps it
+            only in hashed form. Accounts made while Cinner still asked for an email address also
+            have that address stored.
           </li>
           <li>
             <strong className="text-foreground">Your profile:</strong> your answers to the
@@ -78,8 +77,7 @@ export default function PrivacyPage() {
       <Section title="What stays in your browser">
         <p>
           Cinner uses your browser&apos;s storage to keep you logged in. Until you close the tab, it
-          can also remember that the server is awake, the page you were on before logging in, and the
-          ID of your account. It doesn&apos;t use advertising or tracking cookies.
+          can also remember that the server is awake and the ID of your account. It doesn&apos;t use advertising or tracking cookies.
         </p>
       </Section>
 
@@ -88,10 +86,6 @@ export default function PrivacyPage() {
           <li>
             <strong className="text-foreground">Supabase</strong> holds the accounts and the
             database.
-          </li>
-          <li>
-            <strong className="text-foreground">Google</strong> handles the login if you choose to
-            log in with Google, so it knows that you use Cinner.
           </li>
           <li>
             <strong className="text-foreground">Vercel</strong> hosts the website, and{" "}
