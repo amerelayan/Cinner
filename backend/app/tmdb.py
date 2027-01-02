@@ -191,6 +191,7 @@ async def fetch_discover_by_genres(
     runtime_lte: int | None = None,
     pages: int = 1,
     sort_by: str = "popularity.desc",
+    languages: list[str] | None = None,
 ) -> list[dict]:
     """Lets TMDB do the broad filtering (genre, vote-count band) server-side,
     so our own scoring only has to rank an already-relevant candidate pool
@@ -204,13 +205,17 @@ async def fetch_discover_by_genres(
     `pages` fetches multiple TMDB result pages (20 movies each) concurrently
     and concatenates them — a single page was measurably too small a universe
     to pick a genuinely varied batch from repeatedly (the same handful of
-    popular titles kept reappearing across regenerations)."""
+    popular titles kept reappearing across regenerations).
+
+    `languages` (TMDB codes) makes the same request once per language, so each
+    one gets its own share instead of English crowding out the rest."""
     params = {
-        "with_genres": "|".join(str(g) for g in genre_ids),
         "sort_by": sort_by,
         "vote_count.gte": vote_count_gte,
         "include_adult": "false",
     }
+    if genre_ids:
+        params["with_genres"] = "|".join(str(g) for g in genre_ids)
     if vote_count_lte is not None:
         params["vote_count.lte"] = vote_count_lte
     if vote_average_gte is not None:
@@ -226,7 +231,8 @@ async def fetch_discover_by_genres(
 
     results = await asyncio.gather(
         *(
-            _fetch_movie_list("/discover/movie", params={**params, "page": page})
+            _fetch_movie_list("/discover/movie", params={**params, **language, "page": page})
+            for language in ([{"with_original_language": code} for code in languages] if languages else [{}])
             for page in range(1, pages + 1)
         ),
         return_exceptions=True,

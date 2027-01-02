@@ -8,7 +8,7 @@ A movie is described by six independent "blocks":
     era         11 dims  - release year, spread over nearby decades    (weight 3)
     cast       256 dims  - hashed                                      (weight 1)
     director   256 dims  - hashed                                      (weight 1)
-    language    10 dims  - one-hot over common languages, plus "other" (weight 1)
+    language    12 dims  - one-hot over common languages, plus "other" (weight 1)
 
 Each block is scaled to length 1 BEFORE its weight is applied. That step is
 the important one. Without it, a movie with 25 keywords has a far longer
@@ -31,9 +31,10 @@ import hashlib
 
 import numpy as np
 
+from app.recommendations.answers import normalize_language
 from app.tmdb import VALID_GENRES
 
-LANGUAGES = ["en", "ko", "ja", "fr", "es", "hi", "zh", "de", "it"]
+LANGUAGES = ["en", "ko", "ja", "fr", "es", "hi", "zh", "de", "it", "ar", "he"]
 LANGUAGE_DIMS = len(LANGUAGES) + 1  # + one "other" bucket
 
 DIRECTOR_DIMS = 256
@@ -92,6 +93,7 @@ def _encode_genres(genres: list[str] | None) -> np.ndarray:
 
 def _encode_language(language: str | None) -> np.ndarray:
     vector = np.zeros(LANGUAGE_DIMS)
+    language = normalize_language(language)
     if language in LANGUAGES:
         vector[LANGUAGES.index(language)] = 1.0
     else:
@@ -99,10 +101,11 @@ def _encode_language(language: str | None) -> np.ndarray:
     return vector
 
 
-def _encode_era(year: float | None) -> np.ndarray:
-    if year is None:
-        return np.zeros(ERA_DIMS)
-    return np.exp(-(((year - ERA_CENTERS) / ERA_WIDTH_YEARS) ** 2))
+def _encode_era(years: list[float] | None) -> np.ndarray:
+    vector = np.zeros(ERA_DIMS)
+    for year in years or []:
+        vector += np.exp(-(((year - ERA_CENTERS) / ERA_WIDTH_YEARS) ** 2))
+    return vector
 
 
 def _weighted_block(block: np.ndarray, weight: float) -> np.ndarray:
@@ -115,19 +118,20 @@ def _weighted_block(block: np.ndarray, weight: float) -> np.ndarray:
 
 def combine_blocks(
     genres: list[str] | None = None,
-    language: np.ndarray | None = None,
-    year: float | None = None,
+    languages: list[str | None] | None = None,
+    years: list[float] | None = None,
     director: list[str] | None = None,
     cast: list[str] | None = None,
     keywords: list[str] | None = None,
 ) -> np.ndarray:
     """Assembles the full vector. Shared by real movies and by the synthetic
     onboarding-preference vector (taste.py), so both are on the same scale."""
+    language_block = sum((_encode_language(code) for code in languages or []), np.zeros(LANGUAGE_DIMS))
     return np.concatenate(
         [
             _weighted_block(_encode_genres(genres), GENRE_WEIGHT),
-            _weighted_block(np.zeros(LANGUAGE_DIMS) if language is None else language, LANGUAGE_WEIGHT),
-            _weighted_block(_encode_era(year), ERA_WEIGHT),
+            _weighted_block(language_block, LANGUAGE_WEIGHT),
+            _weighted_block(_encode_era(years), ERA_WEIGHT),
             _weighted_block(_hashed_encode(director or [], DIRECTOR_DIMS), DIRECTOR_WEIGHT),
             _weighted_block(_hashed_encode(cast or [], CAST_DIMS), CAST_WEIGHT),
             _weighted_block(_hashed_encode(keywords or [], KEYWORD_DIMS), KEYWORD_WEIGHT),
@@ -144,8 +148,8 @@ def vectorize_movie(movie: dict) -> np.ndarray:
     release_date = movie.get("release_date")
     return combine_blocks(
         genres=movie.get("genres"),
-        language=_encode_language(movie.get("language")),
-        year=release_date.year if release_date else None,
+        languages=[movie.get("language")],
+        years=[release_date.year] if release_date else None,
         director=[movie["director"]] if movie.get("director") else [],
         cast=movie.get("main_cast"),
         keywords=movie.get("keywords"),

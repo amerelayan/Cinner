@@ -13,6 +13,12 @@ import asyncio
 from collections import Counter
 from datetime import date
 
+from app.recommendations.answers import (
+    TMDB_LANGUAGE_CODES,
+    eras_to_date_range,
+    fits_answers,
+    normalize_language,
+)
 from app.recommendations.diversity import diversify
 from app.recommendations.era import era_to_date_range
 from app.recommendations.score import compute_match_percentage, explain_match
@@ -57,6 +63,12 @@ MIN_ENGAGED_FOR_EMPIRICAL_ERA = 3
 EMPIRICAL_ERA_HEADROOM_YEARS = 8
 
 
+# Even well-loved Arabic or Hebrew movies rarely get 200 votes on TMDB. Someone who
+# asked for a language gets a lower bar for it; Match % already trusts a rating
+# less when few people voted.
+STATED_LANGUAGE_MIN_VOTES = 20
+
+
 def _empirical_release_date_ceiling(release_dates: list) -> str | None:
     """If real behavior (favorites, highly-rated, watched) clearly skews
     older, cap the candidate pool's release date so Top Matches can't be
@@ -73,12 +85,21 @@ def _empirical_release_date_ceiling(release_dates: list) -> str | None:
     return date(ceiling_year, 12, 31).isoformat()
 
 
-def _passes_quality(movie: dict, min_rating: float, min_votes: int) -> bool:
+def _passes_quality(
+    movie: dict, min_rating: float, min_votes: int, other_languages: list[str]
+) -> bool:
     """Prefers the real IMDb rating (via OMDb) when we have it, over TMDB's
-    own — same preference used everywhere else quality is checked."""
+    own — same preference used everywhere else quality is checked.
+    `other_languages` are the non-English languages this person asked for."""
+    if normalize_language(movie.get("language")) in other_languages:
+        min_votes = min(min_votes, STATED_LANGUAGE_MIN_VOTES)
     return (movie["imdb_rating"] or movie["tmdb_rating"] or 0) >= min_rating and (
         movie["vote_count"] or 0
     ) >= min_votes
+
+
+def _other_languages(profile: dict | None) -> list[str]:
+    return [code for code in (profile or {}).get("preferred_languages") or [] if code != "en"]
 
 
 async def _score_pool(
@@ -118,8 +139,10 @@ async def _score_pool(
     scored = []
     for row in rows:
         movie = dict(row)
+        if not fits_answers(movie, profile):
+            continue
         vector = vectorize_movie(movie)
-        match_pct = compute_match_percentage(taste_vector, vector, movie)
+        match_pct = compute_match_percentage(taste_vector, vector, movie, profile)
         reasons = explain_match(movie, profile, reference_movies)
         scored.append(
             {
@@ -135,6 +158,7 @@ async def _score_pool(
                 "imdb_rating": movie["imdb_rating"],
                 "vote_count": movie["vote_count"],
                 "collection_id": movie["collection_id"],
+                "language": movie["language"],
             }
         )
 
@@ -202,7 +226,7 @@ async def build_for_you(pool, user_id: str) -> dict:
         }
 
         taste_vector, profile = await gather_user_taste(conn, user_id)
-        reference_movies = await get_reference_movies(conn, user_id)
+        reference_movies = await get_reference_movies(conn, user_id, profile)
 
     # The candidate pool for Top Matches/Hidden Gems comes from TMDB
     # /discover filtered by genre, so it has to reflect what the user
@@ -221,6 +245,9 @@ async def build_for_you(pool, user_id: str) -> dict:
     for row in highly_rated:
         for g in row["genres"] or []:
             genre_counts[g] += 1
+    # Loving one horror movie doesn't undo "never show me horror".
+    for g in (profile or {}).get("avoided_genres") or []:
+        del genre_counts[g]
 
     taste_genre_ids = [
         GENRE_NAME_TO_TMDB_ID[g] for g, _ in genre_counts.most_common(4) if g in GENRE_NAME_TO_TMDB_ID
@@ -248,6 +275,10 @@ async def build_for_you(pool, user_id: str) -> dict:
     )
     release_date_lte = empirical_date_lte or onboarding_date_lte
     release_date_gte = onboarding_date_gte if empirical_date_lte is None else None
+    if profile and profile.get("taste_quiz_at"):
+        # The quiz asks about eras directly. Its posters are mostly famous older movies,
+        # so guessing an era from the ones picked would wrongly hide newer releases.
+        release_date_gte, release_date_lte = eras_to_date_range(profile.get("preferred_eras"))
 
     # A stated preference for critically-acclaimed movies should mean a
     # meaningfully higher bar and a pool actually sorted by quality — not
@@ -263,7 +294,8 @@ async def build_for_you(pool, user_id: str) -> dict:
     seed_row = top_rated or (favorites[0] if favorites else None)
     because_you_liked_title = seed_row["title"] if seed_row else None
 
-    genre_pool, hidden_gems_pool, favorite_recs_lists, seed_recs = await asyncio.gather(
+    other_languages = _other_languages(profile)
+    genre_pool, hidden_gems_pool, language_pool, favorite_recs_lists, seed_recs = await asyncio.gather(
         fetch_discover_by_genres(
             preferred_genre_ids,
             vote_count_gte=TOP_MATCHES_MIN_VOTES,
@@ -282,6 +314,18 @@ async def build_for_you(pool, user_id: str) -> dict:
             release_date_lte=release_date_lte,
             pages=2,
         ),
+        fetch_discover_by_genres(
+            preferred_genre_ids,
+            vote_count_gte=STATED_LANGUAGE_MIN_VOTES,
+            vote_average_gte=genre_pool_min_rating,
+            release_date_gte=release_date_gte,
+            release_date_lte=release_date_lte,
+            languages=[
+                code for lang in other_languages for code in TMDB_LANGUAGE_CODES.get(lang, [lang])
+            ],
+        )
+        if other_languages
+        else asyncio.sleep(0, result=[]),
         asyncio.gather(*(fetch_recommendations(row["movie_id"]) for row in favorites[:5])),
         fetch_recommendations(seed_row["movie_id"]) if seed_row else asyncio.sleep(0, result=[]),
     )
@@ -291,7 +335,7 @@ async def build_for_you(pool, user_id: str) -> dict:
     # separately would look up the same new movie at TMDB and OMDb more than once.
     scored = await _score_pool(
         pool,
-        genre_pool + favorite_recs + seed_recs + hidden_gems_pool,
+        genre_pool + language_pool + favorite_recs + seed_recs + hidden_gems_pool,
         exclude_ids,
         taste_vector,
         profile or {},
@@ -305,7 +349,7 @@ async def build_for_you(pool, user_id: str) -> dict:
     # classic to score deceptively high on Match % despite being a bad movie.
     # So those rows get the same quality floor as Top Matches, applied before
     # cutting the list down to the best few, not after.
-    good = [m for m in scored if _passes_quality(m, genre_pool_min_rating, TOP_MATCHES_MIN_VOTES)]
+    good = [m for m in scored if _passes_quality(m, genre_pool_min_rating, TOP_MATCHES_MIN_VOTES, other_languages)]
 
     # Top Matches ranks every pool together, not just the genre one: that pool is
     # popularity-sorted, so it misses movies only the per-favorite recommendations

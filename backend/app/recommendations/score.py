@@ -7,6 +7,13 @@ see, Match %, plus a short, honest explanation of why.
 """
 
 import numpy as np
+
+from app.recommendations.answers import (
+    LANGUAGE_NAMES,
+    avoided_genres_in,
+    in_an_unwatched_language,
+    normalize_language,
+)
 # Same idea as IMDB's own weighted-rating formula: a movie's own worldwide
 # score is only as trustworthy as the number of people who voted on it.
 # QUALITY_PRIOR_VOTE_WEIGHT is "how many votes worth of trust" a neutral prior
@@ -43,9 +50,14 @@ QUALITY_WEIGHT = 0.25
 MATCH_SCORE_FLOOR = 1.4
 MATCH_SCORE_CEILING = 2.9
 
+# A great horror movie is still a bad match for someone who never wants to see horror.
+# A language they don't watch in is a smaller obstacle. Multiplying keeps the order.
+AVOIDED_GENRE_FACTOR = 0.25
+UNWATCHED_LANGUAGE_FACTOR = 0.75
+
 
 def compute_match_percentage(
-    taste_vector: np.ndarray, movie_vector: np.ndarray, movie: dict
+    taste_vector: np.ndarray, movie_vector: np.ndarray, movie: dict, profile: dict | None = None
 ) -> float:
     taste_norm = np.linalg.norm(taste_vector)
     movie_norm = np.linalg.norm(movie_vector)
@@ -56,7 +68,12 @@ def compute_match_percentage(
         similarity = float(np.dot(taste_vector, movie_vector) / (taste_norm * movie_norm))
     score = similarity + QUALITY_WEIGHT * quality_anchor(movie)
     stretched = (score - MATCH_SCORE_FLOOR) / (MATCH_SCORE_CEILING - MATCH_SCORE_FLOOR)
-    return round(max(0.0, min(1.0, stretched)) * 100, 1)
+    match = max(0.0, min(1.0, stretched)) * 100
+    if avoided_genres_in(movie, profile):
+        match *= AVOIDED_GENRE_FACTOR
+    if in_an_unwatched_language(movie, profile):
+        match *= UNWATCHED_LANGUAGE_FACTOR
+    return round(match, 1)
 
 
 def _name_list(names: list[str]) -> str:
@@ -91,6 +108,18 @@ def explain_match(movie: dict, profile: dict, reference_movies: list[dict]) -> l
     reasons: list[str] = []
     # A favorite is not a reason to recommend itself.
     reference_movies = [ref for ref in reference_movies if ref["id"] != movie["id"]]
+
+    # Reasons for a low score come first, since they decide it.
+    avoided = avoided_genres_in(movie, profile)
+    if avoided:
+        reasons.append(f"Lower because you never want to see {_name_list(avoided)}")
+    if in_an_unwatched_language(movie, profile):
+        name = LANGUAGE_NAMES.get(normalize_language(movie["language"]))
+        reasons.append(
+            f"Lower because it's in {name}, which isn't one of your languages"
+            if name
+            else "Lower because it isn't in one of your languages"
+        )
 
     if movie.get("director"):
         same_director = next(

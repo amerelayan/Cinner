@@ -64,7 +64,7 @@ async def test_page_has_many_top_matches_and_scores_each_movie_once(monkeypatch)
     async def taste(conn, user_id):
         return None, None
 
-    async def references(conn, user_id):
+    async def references(conn, user_id, profile):
         return []
 
     monkeypatch.setattr(foryou, "fetch_discover_by_genres", source(range(0, 60)))

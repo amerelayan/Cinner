@@ -5,6 +5,9 @@ user's stored onboarding profile — answered fresh every visit, never read
 from or written to `profiles` — so it stays a fun, no-commitment way to get
 a pick, separate from the account-wide taste model "For You" builds on.
 
+The one exception is genres a user said they never want to see, which are
+left out unless they pick that genre here.
+
 Logged-in users additionally get Match % on each pick (a bonus,
 computed against their real taste vector) and already-tracked movies
 are excluded, but the quiz answers alone decide which movies are even
@@ -13,6 +16,7 @@ considered — not stored history.
 
 import random
 
+from app.recommendations.answers import avoided_genres_in
 from app.recommendations.diversity import diversify
 from app.recommendations.era import era_to_date_range
 from app.recommendations.score import compute_match_percentage
@@ -111,7 +115,7 @@ async def pick_movies(
     )
 
     exclude_ids: set[int] = set()
-    taste_vector = None
+    taste_vector = profile = None
     if user_id:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
@@ -124,7 +128,7 @@ async def pick_movies(
                 user_id,
             )
             exclude_ids = {r["movie_id"] for r in rows}
-            taste_vector, _ = await gather_user_taste(conn, user_id)
+            taste_vector, profile = await gather_user_taste(conn, user_id)
 
     # The whole shuffled pool is cached and checked against the runtime band
     # (not just a small headroom slice) — runtime can only be verified after
@@ -159,6 +163,11 @@ async def pick_movies(
     ordered_movies = [
         m for m in ordered_movies if _passes_runtime(m, runtime_gte, runtime_lte)
     ]
+    # "Never show me this" still counts here, unless they just asked for that genre.
+    asked_for = {g for g, genre_id in GENRE_NAME_TO_TMDB_ID.items() if genre_id in genre_ids}
+    ordered_movies = [
+        m for m in ordered_movies if set(avoided_genres_in(m, profile)) <= asked_for
+    ]
     picked_movies = diversify(ordered_movies, BATCH_SIZE)
     async with pool.acquire() as conn:
         await refill_missing_ratings(conn, picked_movies)
@@ -182,7 +191,7 @@ async def pick_movies(
         }
         if user_id and taste_vector is not None:
             vector = vectorize_movie(movie)
-            entry["match_pct"] = compute_match_percentage(taste_vector, vector, movie)
+            entry["match_pct"] = compute_match_percentage(taste_vector, vector, movie, profile)
         results.append(entry)
 
     return results

@@ -76,22 +76,14 @@ export async function errorDetail(res: Response, fallback: string): Promise<stri
   return typeof body?.detail === "string" ? body.detail : fallback;
 }
 
-/** Where a freshly logged-in user goes: pick a username, finish onboarding, or carry on. */
+/** Where a freshly logged-in user goes: pick a username, answer the taste quiz, or carry on. */
 export async function postLoginPath(accessToken: string, next: string | null): Promise<string> {
-  const headers = { Authorization: `Bearer ${accessToken}` };
-  const [favRes, profRes] = await Promise.all([
-    fetch(`${API_BASE_URL}/favorites`, { headers }),
-    fetch(`${API_BASE_URL}/profile`, { headers }),
-  ]);
-  if (profRes.status === 404) return chooseUsernamePath(next);
-  if (!favRes.ok || !profRes.ok) throw new Error("Could not load the account");
+  const res = await fetch(`${API_BASE_URL}/profile`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 404) return chooseUsernamePath(next);
+  if (!res.ok) throw new Error("Could not load the account");
 
-  const { favorites } = await favRes.json();
-  const profile = await profRes.json();
-  const onboardingComplete =
-    favorites.length === 5 &&
-    profile.preferred_genres !== null &&
-    profile.preferred_movie_age !== null &&
-    profile.prefers_imdb_top_250 !== null;
-  return onboardingComplete ? (next ?? "/profile") : "/onboarding";
+  const profile = await res.json();
+  return profile.needs_taste_quiz ? "/onboarding" : (next ?? "/profile");
 }

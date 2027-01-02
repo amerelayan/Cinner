@@ -9,11 +9,13 @@ source is:
                                          a bad rating pulls the taste vector
                                          away from that movie's features, not
                                          just less toward them)
-    favorites            weight  1.0   (picked on purpose, no ambiguity)
+    favorites            weight  1.0   (picked on purpose, no ambiguity),
+                                         including every movie they said
+                                         they love in the taste quiz
     watched (unrated)    weight  0.3   (finished it — a mild positive signal)
     watchlist            weight  0.15  (interested, but unconfirmed)
-    onboarding answers   weight  0.5   (their stated genre/era
-                                         preferences, encoded as a synthetic
+    quiz answers         weight  2.0   (their stated genres, eras and
+                                         languages, encoded as a synthetic
                                          "movie" in the same vector space)
 
 A movie that shows up in more than one of these — e.g. both favorited and
@@ -32,16 +34,20 @@ from datetime import date
 
 import numpy as np
 
+from app.recommendations.answers import ERA_YEARS
 from app.recommendations.vectorize import VECTOR_DIMS, combine_blocks, vectorize_movie
 
 FAVORITE_WEIGHT = 1.0
 WATCHED_WEIGHT = 0.3
 WATCHLIST_WEIGHT = 0.15
-PREFERENCE_WEIGHT = 0.5
+# Direct answers are worth two favorites: enough to matter next to the handful of
+# movies a new user picks, and soon outweighed once they rate and save more.
+PREFERENCE_WEIGHT = 2.0
 
-# Maps the onboarding era question onto a typical release year for that answer.
-# "no_preference" is left out entirely rather than mapped to a mid-point, since
-# it's a statement of indifference, not a preference for medium-aged movies.
+# Accounts made before the taste quiz answered a different era question. This
+# maps it onto a typical release year. "no_preference" is left out entirely
+# rather than mapped to a mid-point, since it's a statement of
+# indifference, not a preference for medium-aged movies.
 ERA_TO_YEARS_AGO = {
     "new": 0,
     "last_5_years": 3,
@@ -71,14 +77,31 @@ def _rating_weight(rating: float, usual_rating: float = TYPICAL_RATING) -> float
 
 
 def _encode_preferences(profile: dict) -> np.ndarray:
-    """Turns the onboarding answers into a vector in the same space as a real
+    """Turns the quiz answers into a vector in the same space as a real
     movie, so they blend into the taste vector like any other signal, just
     with their own weight."""
+    years = [year for era in profile.get("preferred_eras") or [] for year in ERA_YEARS[era]]
     years_ago = ERA_TO_YEARS_AGO.get(profile.get("preferred_movie_age"))
+    if profile.get("preferred_eras") is None and years_ago is not None:
+        years = [date.today().year - years_ago]
     return combine_blocks(
         genres=profile.get("preferred_genres"),
-        year=date.today().year - years_ago if years_ago is not None else None,
+        languages=profile.get("preferred_languages"),
+        years=years,
     )
+
+
+async def fetch_profile(conn, user_id: str) -> dict | None:
+    """Selects * so that the app keeps working, just without the quiz answers,
+    if it is deployed before sql/taste_quiz.sql has been run."""
+    row = await conn.fetchrow("SELECT * FROM public.profiles WHERE id = $1", user_id)
+    return dict(row) if row else None
+
+
+def add_loved_movies(interactions: dict, profile: dict | None) -> None:
+    """Movies loved in the taste quiz count as favorites. The profile page shows
+    only five, but the rest say just as much about someone's taste."""
+    interactions["favorites"] |= set((profile or {}).get("loved_movie_ids") or [])
 
 
 async def _fetch_user_interactions(conn, user_id: str) -> dict:
@@ -156,15 +179,9 @@ async def gather_user_taste(
     """Everything a match calculation needs about a user: their taste vector
     and their raw profile (reused for match-reason explanations), built from one
     shared fetch instead of separate, overlapping ones."""
-    profile_row = await conn.fetchrow(
-        """
-        SELECT preferred_genres, preferred_movie_age, prefers_imdb_top_250
-        FROM public.profiles WHERE id = $1
-        """,
-        user_id,
-    )
-    profile = dict(profile_row) if profile_row else None
+    profile = await fetch_profile(conn, user_id)
     interactions = await _fetch_user_interactions(conn, user_id)
+    add_loved_movies(interactions, profile)
 
     all_ids = (
         interactions["favorites"]
@@ -188,19 +205,20 @@ async def gather_user_taste(
     return taste_vector, profile
 
 
-async def get_reference_movies(conn, user_id: str) -> list[dict]:
-    """Favorites and highly-rated movies (8+), used to explain a match in
-    terms of real overlap — "also directed by...", "also stars...", "like..."."""
+async def get_reference_movies(conn, user_id: str, profile: dict | None) -> list[dict]:
+    """Favorites, movies loved in the taste quiz and highly-rated movies (8+),
+    used to explain a match in terms of real overlap — "also directed by...", "also stars...", "like..."."""
     rows = await conn.fetch(
         """
         SELECT m.id, m.title, m.director, m.main_cast, m.genres
         FROM public.movies m
-        WHERE m.id IN (
+        WHERE m.id = ANY($2::int[]) OR m.id IN (
             SELECT movie_id FROM public.favorites WHERE user_id = $1
             UNION
             SELECT movie_id FROM public.ratings WHERE user_id = $1 AND rating >= 8
         )
         """,
         user_id,
+        (profile or {}).get("loved_movie_ids") or [],
     )
     return [dict(r) for r in rows]
