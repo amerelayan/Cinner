@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function FeedbackPage() {
   return (
-    <main className="mx-auto w-full max-w-xl flex-1 px-4 py-16 sm:px-6">
+    <main className="mx-auto w-full max-w-xl flex-1 px-4 py-16 max-sm:py-8 sm:px-6">
       <h1 className="font-display text-3xl text-foreground">Send feedback</h1>
       <p className="mt-3 text-sm leading-relaxed text-muted">
         Tell us what works, what&apos;s broken, or what Cinner is missing.

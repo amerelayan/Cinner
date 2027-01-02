@@ -44,7 +44,7 @@ export default function DeleteAccount({ username }: { username: string }) {
   }
 
   return (
-    <section className="mt-6 rounded border border-border bg-surface p-6 sm:p-8">
+    <section className="mt-6 rounded border border-border bg-surface p-6 max-sm:p-4 sm:p-8">
       <h2 className="font-display text-lg text-foreground">Delete account</h2>
       <p className="mt-2 text-sm leading-relaxed text-muted">
         This permanently deletes your login, profile, favorites, ratings, watched movies and

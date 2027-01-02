@@ -133,7 +133,7 @@ export default function Home() {
   }
 
   return (
-    <main className="relative flex flex-1 flex-col items-center overflow-hidden bg-background">
+    <main className="relative flex flex-1 flex-col items-center overflow-hidden bg-background max-md:min-h-[calc(100svh-57px)]">
       {movies.length > 0 && (
         <PosterWall
           movies={movies}
@@ -174,18 +174,18 @@ export default function Home() {
               onFocus={() => setShowDropdown(true)}
               onBlur={() => setTimeout(() => setShowDropdown(false), 150)}
               placeholder="Search for movies..."
-              className="flex-1 rounded-none border-none bg-transparent px-4 py-3 text-foreground placeholder:text-muted focus:outline-none"
+              className="flex-1 rounded-none border-none max-sm:min-w-0 bg-transparent px-4 py-3 text-foreground placeholder:text-muted focus:outline-none"
             />
             <button
               type="submit"
-              className="bg-accent px-6 py-3 font-display text-sm tracking-[0.1em] text-white transition-colors hover:bg-accent-hover"
+              className="bg-accent px-6 py-3 max-sm:px-4 font-display text-sm tracking-[0.1em] text-white transition-colors hover:bg-accent-hover"
             >
               SEARCH
             </button>
           </form>
 
           {showDropdown && liveResults.length > 0 && (
-            <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded border border-border bg-surface shadow-2xl">
+            <div className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded max-sm:max-h-64 max-sm:overflow-y-auto border border-border bg-surface shadow-2xl">
               {liveResults.map((r) => (
                 <button
                   key={r.tmdb_id}

@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { getAccessToken } from "@/lib/supabaseClient";
-import TrackButton from "@/components/TrackButton";
+import PosterActions from "@/components/PosterActions";
+import PosterRow from "@/components/PosterRow";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import { AuthPromptCard } from "@/components/AuthPrompt";
 import { API_BASE_URL } from "@/lib/api";
@@ -28,30 +29,15 @@ type ForYouResponse = {
 };
 
 const POSTER_BASE = "https://image.tmdb.org/t/p/w300";
-const PAGE_SIZE = 5;
-
-function ArrowIcon({ direction }: { direction: "left" | "right" }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d={direction === "left" ? "M15 18l-6-6 6-6" : "M9 18l6-6-6-6"} />
-    </svg>
-  );
-}
 
 function MovieCard({
   movie,
+  lazy,
   onToggleWatched,
   onToggleWatchlist,
 }: {
   movie: Movie;
+  lazy: boolean;
   onToggleWatched: (movie: Movie) => void;
   onToggleWatchlist: (movie: Movie) => void;
 }) {
@@ -62,6 +48,7 @@ function MovieCard({
           <img
             src={`${POSTER_BASE}${movie.poster_path}`}
             alt={movie.title}
+            loading={lazy ? "lazy" : undefined}
             className="w-full rounded-sm border border-border shadow transition-transform duration-200 group-hover:-translate-y-1"
           />
         ) : (
@@ -74,25 +61,12 @@ function MovieCard({
         </span>
       </Link>
 
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-        <div className="absolute inset-0 bg-black/50" />
-        <div className="relative flex gap-2 pointer-events-auto">
-          <TrackButton
-            icon="eye"
-            active={movie.watched}
-            inactiveLabel="Watch"
-            activeLabel="Watched"
-            onClick={() => onToggleWatched(movie)}
-          />
-          <TrackButton
-            icon="bookmark"
-            active={movie.in_watchlist}
-            inactiveLabel="Watchlist"
-            activeLabel="In Watchlist"
-            onClick={() => onToggleWatchlist(movie)}
-          />
-        </div>
-      </div>
+      <PosterActions
+        watched={movie.watched}
+        inWatchlist={movie.in_watchlist}
+        onToggleWatched={() => onToggleWatched(movie)}
+        onToggleWatchlist={() => onToggleWatchlist(movie)}
+      />
 
       <Link
         href={`/movies/${movie.tmdb_id}`}
@@ -119,48 +93,21 @@ function MovieRow({
   onToggleWatched: (movie: Movie) => void;
   onToggleWatchlist: (movie: Movie) => void;
 }) {
-  const [page, setPage] = useState(0);
-
   if (movies.length === 0) return null;
 
-  const maxPage = Math.max(0, Math.ceil(movies.length / PAGE_SIZE) - 1);
-  const visible = movies.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-
   return (
-    <section className="mt-12">
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-lg tracking-wide text-foreground">{title}</h2>
-        <div className="flex gap-2">
-          <button
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-            disabled={page === 0}
-            aria-label={`Previous ${title}`}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-30 disabled:hover:border-border disabled:hover:text-muted"
-          >
-            <ArrowIcon direction="left" />
-          </button>
-          <button
-            onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
-            disabled={page >= maxPage}
-            aria-label={`Next ${title}`}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-30 disabled:hover:border-border disabled:hover:text-muted"
-          >
-            <ArrowIcon direction="right" />
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
-        {visible.map((movie) => (
-          <MovieCard
-            key={movie.tmdb_id}
-            movie={movie}
-            onToggleWatched={onToggleWatched}
-            onToggleWatchlist={onToggleWatchlist}
-          />
-        ))}
-      </div>
-    </section>
+    <PosterRow
+      title={title}
+      movies={movies}
+      renderCard={(movie, offPage) => (
+        <MovieCard
+          movie={movie}
+          lazy={offPage}
+          onToggleWatched={onToggleWatched}
+          onToggleWatchlist={onToggleWatchlist}
+        />
+      )}
+    />
   );
 }
 
@@ -264,7 +211,7 @@ export default function ForYouPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-10 sm:px-6">
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-16 pt-10 max-sm:pb-10 max-sm:pt-5 sm:px-6">
       <h1 className="font-display text-2xl text-foreground sm:text-3xl">For You</h1>
 
       {loading && (

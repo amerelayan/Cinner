@@ -205,9 +205,11 @@ export default function MovieDetailPage() {
   const year = movie.release_date ? movie.release_date.slice(0, 4) : null;
 
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
-      <div className="flex flex-col gap-8 sm:flex-row">
-        <div className="mx-auto w-56 flex-shrink-0 sm:mx-0 sm:w-64">
+    <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 max-sm:py-5 sm:px-6">
+      {/* Phones: small poster beside the title, and the rate/watch/match actions moved up
+          ahead of the cast and streaming lists. `contents` lets the two columns share one grid. */}
+      <div className="flex gap-8 max-sm:grid max-sm:grid-cols-[7rem_1fr] max-sm:gap-x-4 max-sm:gap-y-0">
+        <div className="w-64 flex-shrink-0 max-sm:w-full">
           {movie.poster_path ? (
             <img
               src={`${POSTER_BASE}${movie.poster_path}`}
@@ -221,7 +223,8 @@ export default function MovieDetailPage() {
           )}
         </div>
 
-        <div className="flex-1">
+        <div className="flex-1 max-sm:contents">
+          <div className="max-sm:self-center">
           <h1 className="font-display text-2xl leading-tight text-foreground sm:text-3xl">
             {movie.title}
           </h1>
@@ -235,8 +238,9 @@ export default function MovieDetailPage() {
               .filter(Boolean)
               .join("  ·  ")}
           </p>
+          </div>
 
-          <div className="mt-5 flex flex-wrap gap-3">
+          <div className="mt-5 flex flex-wrap gap-3 max-sm:col-span-2 max-sm:gap-2">
             <AudienceRatingBadge imdb={movie.imdb_rating} tmdb={movie.tmdb_rating} />
             <RatingBadge source="rt" value={movie.rotten_tomatoes_rating} suffix="%" />
             <RatingBadge
@@ -247,10 +251,10 @@ export default function MovieDetailPage() {
           </div>
 
           {movie.synopsis && (
-            <p className="mt-6 max-w-2xl leading-relaxed text-foreground/90">{movie.synopsis}</p>
+            <p className="mt-6 max-w-2xl max-sm:col-span-2 max-sm:mt-4 leading-relaxed text-foreground/90">{movie.synopsis}</p>
           )}
 
-          <div className="mt-6 space-y-2 text-sm">
+          <div className="mt-6 space-y-2 text-sm max-sm:order-2 max-sm:col-span-2">
             <p>
               <span className="text-muted">Director </span>
               <span className="text-foreground">{movie.director ?? "—"}</span>
@@ -263,15 +267,18 @@ export default function MovieDetailPage() {
             </p>
           </div>
 
-          <WhereToWatch tmdbId={tmdbId} />
+          <div className="max-sm:order-3 max-sm:col-span-2">
+            <WhereToWatch tmdbId={tmdbId} />
+          </div>
 
-          <div className="mt-8 border-t border-border pt-6">
+          <div className="mt-8 border-t border-border pt-6 max-sm:order-1 max-sm:col-span-2 max-sm:mt-5 max-sm:border-b max-sm:py-5">
             <>
-              <div className="flex flex-wrap items-center gap-5">
+              <div className="flex flex-wrap items-center gap-5 max-sm:gap-2">
                 <StarRating value={movie.your_rating} onRate={handleRate} onClear={handleClearRating} />
 
                 <TrackButton
                   icon="eye"
+                  labelOnPhone
                   active={movie.watched}
                   inactiveLabel="Watch"
                   activeLabel="Watched"
@@ -280,6 +287,7 @@ export default function MovieDetailPage() {
 
                 <TrackButton
                   icon="bookmark"
+                  labelOnPhone
                   active={movie.in_watchlist}
                   inactiveLabel="Watchlist"
                   activeLabel="In Watchlist"
@@ -289,7 +297,7 @@ export default function MovieDetailPage() {
                 {message && <p className="w-full text-sm text-accent">{message}</p>}
               </div>
 
-              <div className="mt-6 border-t border-border pt-6">
+              <div className="mt-6 border-t border-border pt-6 max-sm:mt-5 max-sm:border-t-0 max-sm:pt-0">
                 {!matchResult ? (
                   <div className="flex flex-col items-start gap-2">
                     <button

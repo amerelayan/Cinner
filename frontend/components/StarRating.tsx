@@ -34,7 +34,7 @@ export default function StarRating({
       return (
         <button
           onClick={() => setEditing(true)}
-          className="flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-foreground transition-colors hover:border-accent hover:text-accent"
+          className="flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm text-foreground max-sm:h-11 transition-colors hover:border-accent hover:text-accent"
         >
           <StarIcon filled={false} className="h-4 w-4" />
           Rate
@@ -49,7 +49,7 @@ export default function StarRating({
         </span>
         <button
           onClick={() => setEditing(true)}
-          className="text-xs text-muted transition-colors hover:text-accent"
+          className="text-xs text-muted transition-colors hover:text-accent max-sm:py-2 max-sm:text-sm"
         >
           Edit rating
         </button>
@@ -60,13 +60,14 @@ export default function StarRating({
   const display = hover ?? value ?? 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="flex items-center gap-0.5" onMouseLeave={() => setHover(null)}>
+    <div className="flex flex-wrap items-center gap-3 max-sm:w-full max-sm:gap-x-6">
+      <div className="flex items-center gap-0.5 max-sm:w-full max-sm:gap-0" onMouseLeave={() => setHover(null)}>
         {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
           <button
             key={n}
             type="button"
             aria-label={`Rate ${n}`}
+            className="max-sm:flex max-sm:flex-1 max-sm:justify-center max-sm:py-2.5"
             onMouseEnter={() => setHover(n)}
             onClick={() => {
               onRate(n);
@@ -75,7 +76,7 @@ export default function StarRating({
           >
             <StarIcon
               filled={display >= n}
-              className={`h-5 w-5 transition-colors ${display >= n ? "text-accent" : "text-border"}`}
+              className={`h-5 w-5 max-sm:h-6 max-sm:w-6 transition-colors ${display >= n ? "text-accent" : "text-border"}`}
             />
           </button>
         ))}
@@ -86,14 +87,14 @@ export default function StarRating({
             onClear();
             setEditing(false);
           }}
-          className="text-xs text-muted transition-colors hover:text-accent"
+          className="text-xs text-muted transition-colors hover:text-accent max-sm:py-2 max-sm:text-sm"
         >
           Remove
         </button>
       )}
       <button
         onClick={() => setEditing(false)}
-        className="text-xs text-muted transition-colors hover:text-foreground"
+        className="text-xs text-muted transition-colors hover:text-foreground max-sm:py-2 max-sm:text-sm"
       >
         Cancel
       </button>

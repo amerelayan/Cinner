@@ -42,8 +42,8 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex flex-1 items-center justify-center px-4 py-16">
-      <div className="w-full max-w-sm rounded border border-border bg-surface p-8">
+    <main className="flex flex-1 items-center justify-center px-4 py-16 max-sm:py-8">
+      <div className="w-full max-w-sm rounded border border-border bg-surface p-8 max-sm:p-6">
         <h1 className="font-display text-2xl text-foreground">Log in</h1>
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>

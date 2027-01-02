@@ -116,10 +116,10 @@ export default function ProfilePage() {
   const showPicture = profile.profile_picture_url && !pictureFailed;
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-10 sm:px-6">
+    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-10 max-sm:py-5 sm:px-6">
       {/* Profile card */}
-      <div className="rounded border border-border bg-surface p-6 sm:p-8">
-        <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-start">
+      <div className="rounded border border-border bg-surface p-6 max-sm:p-4 sm:p-8">
+        <div className="flex flex-col items-center gap-6 max-sm:gap-4 sm:flex-row sm:items-start">
           {showPicture ? (
             <img
               src={profile.profile_picture_url!}
@@ -139,16 +139,16 @@ export default function ProfilePage() {
             </h1>
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-muted sm:justify-start">
-              <span>{profile.location ?? "Location not set"}</span>
+              <span className="max-sm:w-full">{profile.location ?? "Location not set"}</span>
               <Link
                 href="/profile/watched"
-                className="transition-colors hover:text-accent"
+                className="transition-colors hover:text-accent max-sm:py-1.5"
               >
                 <span className="text-foreground">{profile.watched_count}</span> films watched
               </Link>
               <Link
                 href="/profile/watchlist"
-                className="transition-colors hover:text-accent"
+                className="transition-colors hover:text-accent max-sm:py-1.5"
               >
                 <span className="text-foreground">{profile.watchlist_count}</span> in watchlist
               </Link>
@@ -209,7 +209,7 @@ export default function ProfilePage() {
       </div>
 
       {/* Favorites card */}
-      <div className="mt-6 rounded border border-border bg-surface p-6 sm:p-8">
+      <div className="mt-6 rounded border border-border bg-surface p-6 max-sm:p-4 sm:p-8">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg text-foreground">My 5 Favorites</h2>
           <Link
