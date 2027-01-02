@@ -46,6 +46,8 @@ from app.recommendations.score import (
 from app.recommendations.taste import (
     _build_taste_vector,
     _fetch_user_interactions,
+    add_loved_movies,
+    fetch_profile,
 )
 from app.recommendations.vectorize import vectorize_movie
 from app.tmdb import VALID_GENRES
@@ -76,13 +78,9 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
     taste vector from everything else, and scores it — both with and
     without the onboarding-preference term, so the cold-start ablation
     (section 3 below) doesn't need a second, separate pass over the data."""
-    profile_row = await conn.fetchrow(
-        "SELECT preferred_genres, preferred_movie_age, prefers_imdb_top_250 "
-        "FROM public.profiles WHERE id = $1",
-        user_id,
-    )
-    profile = dict(profile_row) if profile_row else None
+    profile = await fetch_profile(conn, user_id)
     interactions = await _fetch_user_interactions(conn, user_id)
+    add_loved_movies(interactions, profile)
 
     all_ids = (
         interactions["favorites"]
@@ -120,7 +118,7 @@ async def _build_folds(conn, user_id: str) -> list[dict]:
 
         movie_vector = movie_vectors[held_out_id]
         match_pct = compute_match_percentage(
-            taste_with_onboarding, movie_vector, movie_rows[held_out_id]
+            taste_with_onboarding, movie_vector, movie_rows[held_out_id], profile
         )
 
         predicted_rating, personal_mean_baseline = None, None

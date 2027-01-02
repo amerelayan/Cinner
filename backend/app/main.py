@@ -23,8 +23,9 @@ from app.omdb import fetch_ratings_or_empty
 from app.recommendations.foryou import build_for_you
 from app.recommendations.pickforme import pick_movies
 from app.recommendations.score import compute_match_percentage, explain_match, predict_rating
-from app.recommendations.taste import gather_user_taste, get_reference_movies
+from app.recommendations.taste import fetch_profile, gather_user_taste, get_reference_movies
 from app.recommendations.vectorize import vectorize_movie
+from app.taste_quiz import needs_quiz, router as taste_quiz_router
 from app.tmdb import (
     GENRE_NAME_TO_TMDB_ID,
     VALID_GENRES,
@@ -82,6 +83,7 @@ app.add_middleware(
 
 
 app.include_router(feedback_router)
+app.include_router(taste_quiz_router)
 
 
 @app.api_route("/health", methods=["GET", "HEAD"])
@@ -292,10 +294,12 @@ async def calculate_match(tmdb_id: int, user: dict = Depends(get_current_user)):
         movie_vector = vectorize_movie(movie)
 
         taste_vector, rated_movies, profile = await gather_user_taste(conn, user["sub"])
-        match_pct = compute_match_percentage(taste_vector, movie_vector, movie)
+        match_pct = compute_match_percentage(taste_vector, movie_vector, movie, profile)
         predicted_rating, method = predict_rating(rated_movies, movie_vector, match_pct, movie)
 
-        reference_movies = await get_reference_movies(conn, user["sub"])
+        reference_movies = await get_reference_movies(
+            conn, user["sub"], (profile or {}).get("loved_movie_ids") or []
+        )
         reasons = explain_match(movie, profile or {}, reference_movies)
 
         await conn.execute(
@@ -676,15 +680,8 @@ def get_genres():
 @app.get("/profile")
 async def get_profile(user: dict = Depends(get_current_user)):
     async with app.state.pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT username, profile_picture_url, location, preferred_genres,
-                   preferred_movie_age, prefers_imdb_top_250
-            FROM public.profiles WHERE id = $1
-            """,
-            user["sub"],
-        )
-        if row is None:
+        profile = await fetch_profile(conn, user["sub"])
+        if profile is None:
             raise HTTPException(status_code=404, detail="Profile not found")
         watched_count = await conn.fetchval(
             "SELECT count(*) FROM public.watched WHERE user_id = $1", user["sub"]
@@ -692,7 +689,14 @@ async def get_profile(user: dict = Depends(get_current_user)):
         watchlist_count = await conn.fetchval(
             "SELECT count(*) FROM public.watchlist WHERE user_id = $1", user["sub"]
         )
-    return {**dict(row), "watched_count": watched_count, "watchlist_count": watchlist_count}
+    return {
+        "username": profile["username"],
+        "profile_picture_url": profile["profile_picture_url"],
+        "location": profile["location"],
+        "needs_taste_quiz": needs_quiz(profile),
+        "watched_count": watched_count,
+        "watchlist_count": watchlist_count,
+    }
 
 
 class LocationUpdate(BaseModel):
@@ -723,70 +727,6 @@ async def update_picture(payload: PictureUpdate, user: dict = Depends(get_curren
             user["sub"],
         )
     return {"profile_picture_url": payload.profile_picture_url}
-
-
-class GenresUpdate(BaseModel):
-    genres: list[str]
-
-    @field_validator("genres")
-    @classmethod
-    def validate_genres(cls, value: list[str]) -> list[str]:
-        if not value:
-            raise ValueError("at least one genre must be selected")
-        invalid = sorted(set(value) - set(VALID_GENRES))
-        if invalid:
-            raise ValueError(f"invalid genres: {invalid}")
-        return value
-
-
-@app.post("/profile/genres")
-async def update_genres(payload: GenresUpdate, user: dict = Depends(get_current_user)):
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE public.profiles SET preferred_genres = $1, updated_at = now() WHERE id = $2",
-            payload.genres,
-            user["sub"],
-        )
-    return {"preferred_genres": payload.genres}
-
-
-class AgePreferenceUpdate(BaseModel):
-    age_preference: str
-
-    @field_validator("age_preference")
-    @classmethod
-    def validate_age_preference(cls, value: str) -> str:
-        if value not in VALID_AGE_PREFERENCES:
-            raise ValueError(f"age_preference must be one of {VALID_AGE_PREFERENCES}")
-        return value
-
-
-@app.post("/profile/age-preference")
-async def update_age_preference(payload: AgePreferenceUpdate, user: dict = Depends(get_current_user)):
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE public.profiles SET preferred_movie_age = $1, updated_at = now() WHERE id = $2",
-            payload.age_preference,
-            user["sub"],
-        )
-    return {"preferred_movie_age": payload.age_preference}
-
-
-class ImdbTop250PreferenceUpdate(BaseModel):
-    prefers_imdb_top_250: bool
-
-
-@app.post("/profile/imdb-top-250-preference")
-async def update_imdb_top_250_preference(
-    payload: ImdbTop250PreferenceUpdate, user: dict = Depends(get_current_user)
-):
-    async with app.state.pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE public.profiles SET prefers_imdb_top_250 = $1, updated_at = now() WHERE id = $2",
-            payload.prefers_imdb_top_250,
-            user["sub"],
-        )
-    return {"prefers_imdb_top_250": payload.prefers_imdb_top_250}
 
 
 class PickForMeRequest(BaseModel):

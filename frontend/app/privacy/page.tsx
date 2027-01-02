@@ -42,8 +42,11 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong className="text-foreground">Your profile:</strong> your answers to the
-            onboarding questions, plus a location and a link to a profile picture if you add them.
-            The location is only the text you type. Cinner never fills it in for you.
+            taste questions, which are all optional: movies you love, genres you enjoy or never want
+            to see, eras, and languages. Movies you pick there are also added to your watched list,
+            and the first five to your favorites. Older accounts may have answered a few different
+            questions. You can also add a
+            location and a link to a profile picture. The location is only the text you type. Cinner never fills it in for you.
           </li>
           <li>
             <strong className="text-foreground">Your movies:</strong> ratings, favorites, watched
@@ -61,7 +64,7 @@ export default function PrivacyPage() {
           </li>
         </ul>
         <p>
-          Ratings, lists, and onboarding answers are used to work out your recommendations. Your
+          Ratings, lists, and taste answers are used to work out your recommendations. Your
           ratings also count toward the average Cinner rating shown on a movie, without your name.
         </p>
       </Section>
@@ -107,7 +110,7 @@ export default function PrivacyPage() {
 
       <Section title="Changing or deleting your data">
         <p>
-          You can change your location, picture, ratings, and lists in Cinner at any time. Your data
+          You can change your taste answers, location, picture, ratings, and lists in Cinner at any time. Your data
           is otherwise kept until your account is deleted.
         </p>
         <p>

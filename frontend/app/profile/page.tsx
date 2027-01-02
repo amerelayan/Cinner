@@ -197,12 +197,20 @@ export default function ProfilePage() {
                 </div>
               </div>
             ) : (
-              <button
-                onClick={() => setEditing(true)}
-                className="relative mt-3 text-sm text-muted transition-colors hover:text-foreground after:absolute after:bottom-0 after:left-0 after:h-[1.5px] after:w-0 after:bg-accent after:transition-all after:duration-300 hover:after:w-full"
-              >
-                Edit profile
-              </button>
+              <div className="mt-3 flex justify-center gap-5 sm:justify-start">
+                <button
+                  onClick={() => setEditing(true)}
+                  className="relative text-sm text-muted transition-colors hover:text-foreground after:absolute after:bottom-0 after:left-0 after:h-[1.5px] after:w-0 after:bg-accent after:transition-all after:duration-300 hover:after:w-full"
+                >
+                  Edit profile
+                </button>
+                <Link
+                  href="/onboarding"
+                  className="relative text-sm text-muted transition-colors hover:text-foreground after:absolute after:bottom-0 after:left-0 after:h-[1.5px] after:w-0 after:bg-accent after:transition-all after:duration-300 hover:after:w-full"
+                >
+                  Edit my taste
+                </Link>
+              </div>
             )}
           </div>
         </div>

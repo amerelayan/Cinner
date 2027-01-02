@@ -15,6 +15,8 @@ from typing import NamedTuple
 import numpy as np
 from sklearn.linear_model import Ridge
 
+from app.recommendations.answers import LANGUAGE_NAMES, avoided_genres_in, in_an_unwatched_language
+
 MIN_RATINGS_FOR_REGRESSION = 5
 
 # Ridge's built-in caution: higher means the personal model needs more evidence
@@ -68,9 +70,14 @@ QUALITY_WEIGHT = 0.25
 MATCH_SCORE_FLOOR = 1.4
 MATCH_SCORE_CEILING = 2.9
 
+# A great horror movie is still a bad match for someone who never wants to see horror.
+# A language they don't watch in is a smaller obstacle. Multiplying keeps the order.
+AVOIDED_GENRE_FACTOR = 0.25
+UNWATCHED_LANGUAGE_FACTOR = 0.75
+
 
 def compute_match_percentage(
-    taste_vector: np.ndarray, movie_vector: np.ndarray, movie: dict
+    taste_vector: np.ndarray, movie_vector: np.ndarray, movie: dict, profile: dict | None = None
 ) -> float:
     taste_norm = np.linalg.norm(taste_vector)
     movie_norm = np.linalg.norm(movie_vector)
@@ -81,7 +88,12 @@ def compute_match_percentage(
         similarity = float(np.dot(taste_vector, movie_vector) / (taste_norm * movie_norm))
     score = similarity + QUALITY_WEIGHT * quality_anchor(movie)
     stretched = (score - MATCH_SCORE_FLOOR) / (MATCH_SCORE_CEILING - MATCH_SCORE_FLOOR)
-    return round(max(0.0, min(1.0, stretched)) * 100, 1)
+    match = max(0.0, min(1.0, stretched)) * 100
+    if avoided_genres_in(movie, profile):
+        match *= AVOIDED_GENRE_FACTOR
+    if in_an_unwatched_language(movie, profile):
+        match *= UNWATCHED_LANGUAGE_FACTOR
+    return round(match, 1)
 
 
 def _generosity_offset(rated_movies: list[RatedMovie]) -> float:
@@ -148,6 +160,17 @@ def explain_match(movie: dict, profile: dict, reference_movies: list[dict]) -> l
     """Short, honest reasons for the score — each one backed by an actual
     comparison against real data, not a canned line."""
     reasons: list[str] = []
+
+    # Reasons for a low score come first, since they decide it.
+    avoided = avoided_genres_in(movie, profile)
+    if avoided:
+        reasons.append(f"Lower because you never want to see {', '.join(avoided)}")
+    if in_an_unwatched_language(movie, profile):
+        name = LANGUAGE_NAMES.get(movie["language"])
+        reasons.append(
+            f"Lower because it's in {name}, which isn't one of your languages"
+            if name else "Lower because it isn't in one of your languages"
+        )
 
     preferred_genres = set(profile.get("preferred_genres") or [])
     shared_genres = preferred_genres & set(movie.get("genres") or [])
