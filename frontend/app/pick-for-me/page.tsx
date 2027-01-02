@@ -23,7 +23,6 @@ type Movie = {
   tmdb_rating?: number | null;
   rotten_tomatoes_rating: number | null;
   match_pct: number | null;
-  predicted_rating: number | null;
 };
 
 type Answers = {
@@ -413,13 +412,6 @@ export default function PickForMePage() {
                     <div className="rounded-lg border border-border bg-surface-2 px-4 py-2.5">
                       <p className="text-[10px] uppercase tracking-wide text-muted">Match</p>
                       <p className="font-display text-xl text-accent">{current.match_pct}%</p>
-                    </div>
-                    <div className="rounded-lg border border-border bg-surface-2 px-4 py-2.5">
-                      <p className="text-[10px] uppercase tracking-wide text-muted">Predicted Rating</p>
-                      <p className="font-display text-xl text-foreground">
-                        {current.predicted_rating}
-                        <span className="text-sm text-muted">/10</span>
-                      </p>
                     </div>
                   </div>
                 )}
