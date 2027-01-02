@@ -88,10 +88,12 @@ function MovieCard({
 
       <Link
         href={`/movies/${movie.tmdb_id}`}
-        className="relative mt-2 inline-block text-sm text-foreground after:absolute after:bottom-0 after:left-0 after:h-[1.5px] after:w-0 after:bg-accent after:transition-all after:duration-300 hover:after:w-full"
+        className="relative mt-2 inline-block font-display text-[13px] leading-snug tracking-wide text-foreground after:absolute after:bottom-0 after:left-0 after:h-[1.5px] after:w-0 after:bg-accent after:transition-all after:duration-300 hover:after:w-full"
       >
         {movie.title}
-        {movie.release_date ? ` (${movie.release_date.slice(0, 4)})` : ""}
+        {movie.release_date && (
+          <span className="font-sans text-muted"> ({movie.release_date.slice(0, 4)})</span>
+        )}
       </Link>
     </div>
   );
