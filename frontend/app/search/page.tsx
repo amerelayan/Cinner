@@ -92,7 +92,7 @@ function MovieCard({
       >
         {movie.title}
         {movie.release_date && (
-          <span className="font-sans text-muted"> ({movie.release_date.slice(0, 4)})</span>
+          <span className="font-display-light font-semibold font-stretch-[115%] text-muted"> ({movie.release_date.slice(0, 4)})</span>
         )}
       </Link>
     </div>
