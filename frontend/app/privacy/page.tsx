@@ -47,7 +47,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong className="text-foreground">Your movies:</strong> ratings, favorites, watched
-            movies, watchlist, and the Match % and predicted ratings calculated for you.
+            movies, and watchlist. Older accounts may also have Match % results and predicted
+            ratings saved from before Cinner stopped storing them here.
           </li>
           <li>
             <strong className="text-foreground">Your activity while logged in:</strong> a dated

@@ -34,8 +34,6 @@ type MovieDetail = {
 
 type MatchResult = {
   match_pct: number;
-  predicted_rating: number;
-  method: "regression" | "fallback";
   reasons: string[];
 };
 
@@ -300,7 +298,7 @@ export default function MovieDetailPage() {
                       {matchLoading ? "Calculating..." : "Calculate Match"}
                     </button>
                     <p className="text-xs text-muted">
-                      Calculates your Match % and Predicted Rating for this movie, based on your taste.
+                      Calculates your Match % for this movie, based on your taste.
                     </p>
                   </div>
                 ) : (
@@ -308,13 +306,6 @@ export default function MovieDetailPage() {
                     <div className="rounded-lg border border-border bg-surface px-5 py-4">
                       <p className="text-xs uppercase tracking-wide text-muted">Match</p>
                       <p className="font-display text-4xl text-accent">{matchResult.match_pct}%</p>
-                    </div>
-                    <div className="rounded-lg border border-border bg-surface px-5 py-4">
-                      <p className="text-xs uppercase tracking-wide text-muted">Predicted Rating</p>
-                      <p className="font-display text-4xl text-foreground">
-                        {matchResult.predicted_rating}
-                        <span className="text-lg text-muted">/10</span>
-                      </p>
                     </div>
                     {matchResult.reasons.length > 0 && (
                       <ul className="min-w-[220px] flex-1 space-y-1.5 text-sm text-muted">

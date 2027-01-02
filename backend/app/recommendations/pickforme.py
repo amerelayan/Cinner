@@ -5,8 +5,8 @@ user's stored onboarding profile — answered fresh every visit, never read
 from or written to `profiles` — so it stays a fun, no-commitment way to get
 a pick, separate from the account-wide taste model "For You" builds on.
 
-Logged-in users additionally get Match %/Predicted Rating on each pick (a
-bonus, computed against their real taste vector) and already-tracked movies
+Logged-in users additionally get Match % on each pick (a bonus,
+computed against their real taste vector) and already-tracked movies
 are excluded, but the quiz answers alone decide which movies are even
 considered — not stored history.
 """
@@ -15,11 +15,7 @@ import random
 
 from app.recommendations.diversity import diversify
 from app.recommendations.era import era_to_date_range
-from app.recommendations.score import (
-    compute_match_percentage,
-    fit_rating_model,
-    predict_rating_with_model,
-)
+from app.recommendations.score import compute_match_percentage
 from app.recommendations.taste import gather_user_taste
 from app.recommendations.vectorize import vectorize_movie
 from app.tmdb import (
@@ -115,7 +111,7 @@ async def pick_movies(
     )
 
     exclude_ids: set[int] = set()
-    taste_vector = rated_movies = model = None
+    taste_vector = None
     if user_id:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
@@ -128,8 +124,7 @@ async def pick_movies(
                 user_id,
             )
             exclude_ids = {r["movie_id"] for r in rows}
-            taste_vector, rated_movies, _ = await gather_user_taste(conn, user_id)
-        model = fit_rating_model(rated_movies)
+            taste_vector, _ = await gather_user_taste(conn, user_id)
 
     # The whole shuffled pool is cached and checked against the runtime band
     # (not just a small headroom slice) — runtime can only be verified after
@@ -184,16 +179,10 @@ async def pick_movies(
             "tmdb_rating": movie["tmdb_rating"],
             "rotten_tomatoes_rating": movie["rotten_tomatoes_rating"],
             "match_pct": None,
-            "predicted_rating": None,
         }
         if user_id and taste_vector is not None:
             vector = vectorize_movie(movie)
-            match_pct = compute_match_percentage(taste_vector, vector, movie)
-            predicted_rating, _ = predict_rating_with_model(
-                model, rated_movies, vector, match_pct, movie
-            )
-            entry["match_pct"] = match_pct
-            entry["predicted_rating"] = predicted_rating
+            entry["match_pct"] = compute_match_percentage(taste_vector, vector, movie)
         results.append(entry)
 
     return results
