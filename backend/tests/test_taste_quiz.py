@@ -104,6 +104,27 @@ def test_mix_alternates_sources_without_repeats():
     assert 20 in [m["tmdb_id"] for m in mixed[:3]]
 
 
+def test_take_turns_skips_repeats_and_uneven_lists():
+    a, b, c = ([{"tmdb_id": i} for i in ids] for ids in ([1, 2, 3], [1, 4], []))
+    assert [m["tmdb_id"] for m in taste_quiz.take_turns([a, b, c], 2)] == [1, 4, 2]
+
+
+@pytest.mark.asyncio
+async def test_recent_movies_give_action_only_its_own_share(monkeypatch):
+    """Like TMDB, where the most-voted movies of nearly every genre are action movies."""
+    async def discover(genre_ids, languages=None, without_genre_id=None, **kwargs):
+        if languages:
+            return []
+        action = [{"tmdb_id": i} for i in range(1, 21)]
+        own = [{"tmdb_id": genre_ids[0] * 100 + i} for i in range(20)]
+        return own if without_genre_id == 28 else action
+
+    monkeypatch.setattr(taste_quiz, "fetch_discover_by_genres", discover)
+    recent, _ = await taste_quiz._fetch_recent_and_world()
+    assert len(recent) == 60
+    assert sum(m["tmdb_id"] <= 20 for m in recent) == taste_quiz.RECENT_PER_GENRE
+
+
 class FakeConn:
     def __init__(self, finished_before=False, favorites=(), missing_columns=False):
         self.finished_before, self.favorites = finished_before, favorites

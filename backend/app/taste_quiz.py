@@ -16,7 +16,12 @@ from app.featured import get_featured_pool
 from app.movie_lists import _CachedList
 from app.recommendations.answers import ERAS, LANGUAGE_NAMES
 from app.recommendations.taste import fetch_profile
-from app.tmdb import VALID_GENRES, ensure_movies_cached_bulk, fetch_discover_by_genres
+from app.tmdb import (
+    GENRE_NAME_TO_TMDB_ID,
+    VALID_GENRES,
+    ensure_movies_cached_bulk,
+    fetch_discover_by_genres,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +34,13 @@ PROFILE_FAVORITES = 5
 QUIZ_GENRES = [g for g in VALID_GENRES if g != "TV Movie"]
 
 RECENT_FROM = "2015-01-01"
+# The most-voted recent movies are mostly superhero sequels, which say little about
+# anyone's taste. So each genre gets its own few, and action movies count only as action.
+RECENT_GENRES = [
+    "Drama", "Comedy", "Action", "Horror", "Romance", "Science Fiction", "Animation", "Thriller",
+    "Mystery", "Crime", "Fantasy", "Family", "Music", "History", "War",
+]
+RECENT_PER_GENRE = 4
 MOVIES_PER_LANGUAGE = 6
 
 
@@ -42,12 +54,32 @@ def needs_quiz(profile: dict) -> bool:
     )
 
 
+def take_turns(lists: list[list[dict]], per_list: int) -> list[dict]:
+    """One movie from each list in turn. A movie in several lists goes to the first,
+    and the others move on to their next one."""
+    taken: dict[int, dict] = {}
+    queues = [iter(movies) for movies in lists]
+    for _ in range(per_list):
+        for queue in queues:
+            movie = next((m for m in queue if m["tmdb_id"] not in taken), None)
+            if movie:
+                taken[movie["tmdb_id"]] = movie
+    return list(taken.values())
+
+
 async def _fetch_recent_and_world() -> list[list[dict]]:
-    """Newer hits, then well-known movies in each other language on offer. The
+    """Newer hits of every kind, then well-known movies in each other language on offer. The
     homepage's list of classics alone would tell us little about either."""
-    recent, *by_language = await asyncio.gather(
-        fetch_discover_by_genres(
-            [], release_date_gte=RECENT_FROM, sort_by="vote_count.desc", pages=2
+    action = GENRE_NAME_TO_TMDB_ID["Action"]
+    lists = await asyncio.gather(
+        *(
+            fetch_discover_by_genres(
+                [GENRE_NAME_TO_TMDB_ID[genre]],
+                release_date_gte=RECENT_FROM,
+                sort_by="vote_count.desc",
+                without_genre_id=None if genre == "Action" else action,
+            )
+            for genre in RECENT_GENRES
         ),
         *(
             fetch_discover_by_genres(
@@ -57,9 +89,8 @@ async def _fetch_recent_and_world() -> list[list[dict]]:
             if code != "en"
         ),
     )
-    # One from each language in turn, so they all show up early.
-    by_language = [movies[:MOVIES_PER_LANGUAGE] for movies in by_language]
-    world = [m for m in chain.from_iterable(zip_longest(*by_language)) if m]
+    recent = take_turns(lists[: len(RECENT_GENRES)], RECENT_PER_GENRE)
+    world = take_turns(lists[len(RECENT_GENRES) :], MOVIES_PER_LANGUAGE)
     if not recent and not world:
         raise HTTPException(status_code=502, detail="TMDB is currently unavailable")
     return [recent, world]
