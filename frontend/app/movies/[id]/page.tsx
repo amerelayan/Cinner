@@ -74,6 +74,10 @@ export default function MovieDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tmdbId]);
 
+  useEffect(() => {
+    if (movie) document.title = `Cinner: ${movie.title}`;
+  }, [movie]);
+
   async function handleRate(rating: number) {
     if (!movie) return;
     if (!token) {
